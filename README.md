@@ -19,36 +19,12 @@ A browser-based school accounting app for daily income and expenses, student fee
 
 No build step or npm installation is required for the browser app. Use a modern browser and a static HTTP server. The Supabase JavaScript SDK v2 and PapaParse 5.4.1 load from CDNs, so loading these dependencies requires internet access.
 
-1. Create a `.env` file in the repository root:
+1. Serve the repository, for example `python3 -m http.server 8000`.
+2. Open [http://localhost:8000/index.html](http://localhost:8000/index.html).
+3. Enter your school connection PIN. The app retrieves and validates public Supabase settings from the configuration service, then caches them in localStorage. Reloads reuse the cache without another service request. The PIN is never stored.
+4. Sign in with Supabase Auth, or choose **Continue Offline** for local use. Use **Change School** to clear the connection cache and enter another PIN.
 
-   ```env
-   SUPABASE_URL="https://your-project.supabase.co"
-   SUPABASE_ANON_KEY="your-public-anon-key"
-   # Optional overrides:
-   SUPABASE_TABLE="transactions"
-   SUPABASE_BUCKET="receipts"
-   ```
-
-   `SUPABASE_KEY` is also accepted as a fallback for `SUPABASE_ANON_KEY`. The app fetches `.env` in the browser; these values are publicly accessible client configuration. Use the public anon key and enforce access through database policies. Never put a service-role key or other server secrets in this file.
-
-2. Serve the repository, for example:
-
-   ```sh
-   python3 -m http.server 8000
-   ```
-
-3. Open [http://localhost:8000/index.html](http://localhost:8000/index.html). Use HTTP rather than opening the HTML file directly so configuration fetching works.
-4. Sign in to use Supabase-backed features, or choose **Continue Offline** for local use. Offline mode does not grant database permissions or guarantee that every locally recorded operation will later synchronize.
-
-### Alternative JavaScript configuration
-
-If the host does not serve `.env`, copy `config.example.js` to `config.js`, fill in its public Supabase values, and add this script tag to `index.html` before the application scripts:
-
-```html
-<script src="config.js"></script>
-```
-
-The example defines `window.APP_CONFIG_ENV.supabase` with `url`, `key`, `table`, and `bucket`. `index.html` does not currently load `config.js` automatically. A valid `.env` configuration takes precedence over this fallback.
+See [SUPABASE_CONNECTION.md](SUPABASE_CONNECTION.md) for the service contract, validation, cache behavior, and troubleshooting. The previous flow is preserved in [SUPABASE_CONNECTION_BACKUP.md](SUPABASE_CONNECTION_BACKUP.md). `.env`, `config.js`, and `config/schools.v1.json` are no longer used for connection discovery.
 
 ## Supabase setup
 

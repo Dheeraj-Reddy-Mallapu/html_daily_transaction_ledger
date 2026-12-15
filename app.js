@@ -24,188 +24,68 @@
                 .replace(/'/g, '&#039;');
         }
 
-        // ─── Load Configuration from .env file or config.js ───
-        async function loadEnvConfig() {
-            try {
-                // Primary: Fetch .env directly
-                const response = await fetch('.env');
-                if (response.ok) {
-                    const text = await response.text();
-                    const envVars = {};
-                    text.split(/\r?\n/).forEach(line => {
-                        const trimmed = line.trim();
-                        if (!trimmed || trimmed.startsWith('#')) return;
-                        const eqIndex = trimmed.indexOf('=');
-                        if (eqIndex !== -1) {
-                            const key = trimmed.slice(0, eqIndex).trim();
-                            let val = trimmed.slice(eqIndex + 1).trim();
-                            if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-                                val = val.slice(1, -1);
-                            }
-                            envVars[key] = val;
-                        }
-                    });
-
-                    const supaUrl = envVars.SUPABASE_URL;
-                    const supaKey = envVars.SUPABASE_ANON_KEY || envVars.SUPABASE_KEY;
-
-                    if (supaUrl && supaKey) {
-                        APP_CONFIG.supabase.url = supaUrl;
-                        APP_CONFIG.supabase.key = supaKey;
-                        if (envVars.SUPABASE_TABLE) APP_CONFIG.supabase.table = envVars.SUPABASE_TABLE;
-                        if (envVars.SUPABASE_BUCKET) APP_CONFIG.supabase.bucket = envVars.SUPABASE_BUCKET;
-                        console.log("✅ Configuration loaded successfully from .env file.");
-                        return;
-                    }
-                }
-            } catch (e) {
-                console.warn("Could not fetch .env file directly:", e);
+        // Connection discovery is isolated in school-connection.js.
+        function applySchoolConnection(connection) {
+            const normalized = window.SchoolConnection.normalize(connection, connection.schoolName);
+            if (!window.supabase || typeof window.supabase.createClient !== 'function') {
+                throw new Error('Connection library unavailable. Reload and try again.');
             }
-
-            // Fallback: window.APP_CONFIG_ENV if provided
-            if (window.APP_CONFIG_ENV && window.APP_CONFIG_ENV.supabase && window.APP_CONFIG_ENV.supabase.url !== 'YOUR_SUPABASE_URL') {
-                Object.assign(APP_CONFIG.supabase, window.APP_CONFIG_ENV.supabase);
-                console.log("Configuration loaded from window.APP_CONFIG_ENV fallback.");
-                return;
+            // Construct before mutating the working connection.
+            const nextClient = window.supabase.createClient(normalized.url, normalized.anonKey);
+            if (supabaseAuthSubscription) supabaseAuthSubscription.unsubscribe();
+            supabaseAuthSubscription = null;
+            supabaseAuthListenerAttached = false;
+            initialSessionResolved = false;
+            window.currentLedgerAccess = null;
+            window._cachedLedgerSchoolId = null;
+            currentUser = null;
+            window.currentUser = null;
+            supabaseClient = nextClient;
+            window.supabaseClient = nextClient;
+            window.App.supabase = nextClient;
+            Object.assign(APP_CONFIG.supabase, { url: normalized.url, key: normalized.anonKey, table: 'transactions', bucket: 'receipts' });
+            window.App.school = { schoolName: normalized.schoolName, connectedAt: new Date().toISOString(), version: 2 };
+            window.SchoolConnection.save(normalized);
+            for (const id of ['auth-school-name', 'headerSchoolName']) {
+                const element = document.getElementById(id);
+                if (element) element.textContent = normalized.schoolName;
             }
-
-            console.warn("No static default configuration found in .env or config.js.");
+            const overlay = document.getElementById('school-code-overlay');
+            if (overlay) overlay.classList.remove('active');
+            updateSupabaseStatus();
         }
 
-        // ─── Multi-School Architecture ───
-        async function verifyAndConnectSchool(code) {
-            code = (code || '').trim().toUpperCase();
-            const overlay = document.getElementById('school-code-overlay');
+        async function verifyAndConnectSchool(pin) {
             const errorMsg = document.getElementById('school-code-error');
             const submitBtn = document.getElementById('school-code-submit-btn');
-
-            if (submitBtn) {
-                submitBtn.disabled = true;
-                submitBtn.textContent = 'Connecting...';
-            }
+            if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Connecting...'; }
             if (errorMsg) errorMsg.style.display = 'none';
-
             try {
-                let schoolConfig = null;
-
-                // 1. Try fetching config/schools.v1.json
-                try {
-                    const response = await fetch('config/schools.v1.json');
-                    if (response.ok) {
-                        const schools = await response.json();
-                        if (schools && schools[code]) {
-                            schoolConfig = schools[code];
-                        }
-                    }
-                } catch (fetchErr) {
-                    console.warn('Could not fetch config/schools.v1.json directly:', fetchErr);
-                }
-
-                // 2. Fallback matching if schools.v1.json was not found
-                if (!schoolConfig && (code === 'DPSS' || code === 'DEFAULT')) {
-                    if (APP_CONFIG.supabase && APP_CONFIG.supabase.url && APP_CONFIG.supabase.url !== 'YOUR_SUPABASE_URL') {
-                        schoolConfig = {
-                            schoolName: code === 'DPSS' ? 'Delhi Public Secondary School' : 'Default School',
-                            status: 'active',
-                            supabaseUrl: APP_CONFIG.supabase.url,
-                            anonKey: APP_CONFIG.supabase.key,
-                            table: APP_CONFIG.supabase.table || 'transactions',
-                            bucket: APP_CONFIG.supabase.bucket || 'receipts'
-                        };
-                    }
-                }
-
-                if (!schoolConfig) {
-                    if (errorMsg) {
-                        errorMsg.innerHTML = "School not found.<br>Please verify the code provided by your school administrator.";
-                        errorMsg.style.display = 'block';
-                    }
-                    if (overlay) overlay.classList.add('active');
-                    localStorage.removeItem('school_accountant_school');
-                    if (submitBtn) {
-                        submitBtn.disabled = false;
-                        submitBtn.textContent = 'Connect';
-                    }
-                    return false;
-                }
-
-                if (schoolConfig.status !== 'active') {
-                    if (errorMsg) {
-                        errorMsg.innerHTML = "This school is currently inactive.<br>Contact your administrator.";
-                        errorMsg.style.display = 'block';
-                    }
-                    if (overlay) overlay.classList.add('active');
-                    localStorage.removeItem('school_accountant_school');
-                    if (submitBtn) {
-                        submitBtn.disabled = false;
-                        submitBtn.textContent = 'Connect';
-                    }
-                    return false;
-                }
-
-                // Apply school's dedicated Supabase project credentials
-                APP_CONFIG.supabase.url = schoolConfig.supabaseUrl;
-                APP_CONFIG.supabase.key = schoolConfig.anonKey;
-                if (schoolConfig.table) APP_CONFIG.supabase.table = schoolConfig.table;
-                if (schoolConfig.bucket) APP_CONFIG.supabase.bucket = schoolConfig.bucket;
-
-                if (window.supabase && typeof window.supabase.createClient === 'function') {
-                    try {
-                        supabaseClient = window.supabase.createClient(schoolConfig.supabaseUrl, schoolConfig.anonKey);
-                        window.supabaseClient = supabaseClient;
-                        window.App.supabase = supabaseClient;
-                    } catch (clientErr) {
-                        console.error('Failed to create Supabase client for school:', clientErr);
-                    }
-                }
-
-                // Persist active school state
-                window.App.school = {
-                    schoolCode: code,
-                    schoolName: schoolConfig.schoolName,
-                    connectedAt: new Date().toISOString(),
-                    version: 1
-                };
-                localStorage.setItem('school_accountant_school', JSON.stringify(window.App.school));
-
-                // Update UI elements
-                const authSchoolName = document.getElementById('auth-school-name');
-                if (authSchoolName) authSchoolName.textContent = schoolConfig.schoolName;
-                const headerSchoolName = document.getElementById('headerSchoolName');
-                if (headerSchoolName) headerSchoolName.textContent = schoolConfig.schoolName;
-
-                if (overlay) overlay.classList.remove('active');
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = 'Connect';
-                }
-
-                updateSupabaseStatus();
+                const connection = await window.SchoolConnection.retrieve(pin);
+                applySchoolConnection(connection);
                 return true;
-            } catch (err) {
-                console.error("Error connecting to school:", err);
+            } catch (_) {
                 if (errorMsg) {
-                    errorMsg.innerHTML = "An error occurred while connecting. Please try again.";
+                    errorMsg.textContent = 'Unable to connect. Check your PIN, network, and connection configuration, then try again.';
                     errorMsg.style.display = 'block';
                 }
-                if (overlay) overlay.classList.add('active');
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = 'Connect';
-                }
                 return false;
+            } finally {
+                const input = document.getElementById('school-code-input');
+                if (input) input.value = '';
+                if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Connect'; }
             }
         }
 
         window.handleSchoolCodeSubmit = async function(event) {
             if (event) event.preventDefault();
             const input = document.getElementById('school-code-input');
-            const code = (input ? input.value : '').trim().toUpperCase();
+            const code = (input ? input.value : '').trim();
 
             if (!code) {
                 const errorMsg = document.getElementById('school-code-error');
                 if (errorMsg) {
-                    errorMsg.textContent = 'Please enter a school code.';
+                    errorMsg.textContent = 'Please enter your school connection PIN.';
                     errorMsg.style.display = 'block';
                 }
                 return;
@@ -226,6 +106,12 @@
                 }
             }
 
+            if (supabaseAuthSubscription) supabaseAuthSubscription.unsubscribe();
+            supabaseAuthSubscription = null;
+            supabaseAuthListenerAttached = false;
+            initialSessionResolved = false;
+            window.currentLedgerAccess = null;
+            window._cachedLedgerSchoolId = null;
             supabaseClient = null;
             window.supabaseClient = null;
             currentUser = null;
@@ -236,6 +122,7 @@
             window.App.school = null;
             window.App.supabase = null;
 
+            window.SchoolConnection.clear();
             localStorage.removeItem('school_accountant_school');
             localStorage.removeItem('school_accountant_last_sync');
 
@@ -270,6 +157,7 @@
         window.verifyAndConnectSchool = verifyAndConnectSchool;
 
         // ─── Auth State ───
+        let supabaseAuthSubscription = null;
         let supabaseAuthListenerAttached = false;
         let initialSessionResolved = false;
 
@@ -1145,7 +1033,7 @@
             try {
                 if (!supabaseAuthListenerAttached) {
                     supabaseAuthListenerAttached = true;
-                    supabaseClient.auth.onAuthStateChange((event, session) => {
+                    const { data: listenerData } = supabaseClient.auth.onAuthStateChange((event, session) => {
                         console.log('Auth state change event:', event, session ? session.user.email : null);
                         // Ignore null-session events that fire before the initial getSession resolves
                         // (Supabase v2 fires SIGNED_OUT briefly before INITIAL_SESSION)
@@ -1156,6 +1044,7 @@
                             handleAuthStateChange('SIGNED_OUT', null);
                         }
                     });
+                    supabaseAuthSubscription = listenerData.subscription;
                 }
 
                 // Explicitly retrieve/restore session (also processes URL hash from OAuth redirect)
@@ -10040,8 +9929,7 @@
 
         // ─── Auto-run ───
         async function init() {
-            // Load environment variables / config.js
-            await loadEnvConfig();
+            // Public connection settings are restored locally below; no default PIN requests.
 
             // Set default dates
             const today = new Date().toISOString().slice(0, 10);
@@ -10086,46 +9974,25 @@
             // Update student count
             updateStudentCountDisplay();
 
-            // ─── Multi-School Connect Flow ───
-            const hash = window.location.hash || '';
-            const isOAuthCallback = hash.includes('access_token=') || hash.includes('error=');
-
-            const schoolDataRaw = localStorage.getItem('school_accountant_school');
-            let storedSchool = null;
-            if (schoolDataRaw) {
+            const cachedConnection = window.SchoolConnection.restore();
+            let connected = false;
+            if (cachedConnection) {
                 try {
-                    storedSchool = JSON.parse(schoolDataRaw);
-                } catch (e) {
-                    console.warn("Invalid school data in localStorage.");
-                }
+                    applySchoolConnection(cachedConnection);
+                    connected = true;
+                } catch (_) { /* Prompt again if cached configuration cannot initialize. */ }
             }
-
-            if (storedSchool && storedSchool.schoolCode) {
-                const connected = await verifyAndConnectSchool(storedSchool.schoolCode);
-                if (connected) {
-                    await checkSessionAndSetupAuth();
-                    updateSupabaseStatus();
-                } else {
-                    const overlay = document.getElementById('school-code-overlay');
-                    if (overlay) overlay.classList.add('active');
-                }
-            } else if (isOAuthCallback) {
-                // If returned from OAuth redirect and no school recorded, try DPSS default
-                const connected = await verifyAndConnectSchool('DPSS');
-                if (connected) {
-                    await checkSessionAndSetupAuth();
-                    updateSupabaseStatus();
-                }
+            if (connected) {
+                await checkSessionAndSetupAuth();
             } else {
-                // No school connected -> prompt for School Code
                 const overlay = document.getElementById('school-code-overlay');
                 const loginView = document.getElementById('loginView');
                 const dashboardView = document.getElementById('dashboardView');
                 if (loginView) loginView.style.display = 'none';
                 if (dashboardView) dashboardView.style.display = 'none';
                 if (overlay) overlay.classList.add('active');
-                const codeInput = document.getElementById('school-code-input');
-                if (codeInput) codeInput.focus();
+                const input = document.getElementById('school-code-input');
+                if (input) input.focus();
             }
 
             console.log('📘 School Accountant initialized. Transactions:', transactions.length);

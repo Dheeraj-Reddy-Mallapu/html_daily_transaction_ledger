@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>School Accountant – Income & Expense Manager</title>
 
-    <script src="config.js"></script>
+    <script src="school-connection.js?v=1"></script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2">
     </script>
 
@@ -2079,12 +2079,12 @@
             <div class="auth-card" style="margin: 80px auto; position: relative;">
                 <span class="auth-logo">🏫</span>
                 <h2 class="auth-title">School Connect</h2>
-                <p class="auth-subtitle">Enter your school code to continue</p>
+                <p class="auth-subtitle">Enter your school connection PIN to continue</p>
 
                 <form onsubmit="handleSchoolCodeSubmit(event)">
                     <div class="auth-form-group">
-                        <label for="school-code-input">School Code</label>
-                        <input type="text" id="school-code-input" required placeholder="School Code" autocomplete="off" style="text-transform: uppercase;" />
+                        <label for="school-code-input">School Connection PIN</label>
+                        <input type="password" id="school-code-input" required placeholder="Connection PIN" autocomplete="off" />
                         <div id="school-code-error" class="error-msg" style="display:none; color:#ef4444; font-size:13px; margin-top:8px; line-height: 1.4;"></div>
                     </div>
                     <button type="submit" class="auth-btn-submit" id="school-code-submit-btn">Connect</button>
@@ -4705,7 +4705,7 @@
     <!-- Application Scripts -->
     <script src="dataService.js?v=4.6"></script>
     <script src="faculty.js?v=3.6"></script>
-    <script src="app.js?v=4.11"></script>
+    <script src="app.js?v=4.12"></script>
     <script src="academic-import-ui.js?v=4.11"></script>
 
 </body>
