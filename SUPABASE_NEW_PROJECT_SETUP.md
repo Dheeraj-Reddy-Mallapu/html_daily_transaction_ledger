@@ -2,9 +2,11 @@
 
 Reviewed against this repository on 15 December 2026. This is an installation reference, not a record of migrations executed against a live project.
 
+**For a fresh Ledger-only project, use [INTERN_STANDALONE_LEDGER_SETUP.md](INTERN_STANDALONE_LEDGER_SETUP.md) and [INSTALL_LEDGER_STANDALONE.sql](INSTALL_LEDGER_STANDALONE.sql).** These now supply a standalone bootstrap and Ledger-only hardening. The missing-schema warnings below describe the historical shared/Teacher Diary migration path, not the new standalone installer. Do not combine the two installation paths.
+
 ## 1. Fresh-project readiness
 
-**The repository does not currently contain a complete, verified production bootstrap for an empty Supabase project.** Its migrations assume an existing shared school/Teacher Diary database. Running every `.sql` file alphabetically will not install the app correctly.
+**The historical shared migration path below does not contain a complete production bootstrap.** Its migrations assume an existing shared school/Teacher Diary database. The new standalone installer has local database coverage but still requires a real Supabase smoke test. Running every `.sql` file alphabetically will not install the app correctly.
 
 You need the shared schema prerequisites below, the Ledger migrations in dependency order, Auth and Storage configuration, user access provisioning, and a PIN-service entry pointing to the new project. Migration 11 has additional dependencies absent from this checkout. Resolve those before treating installation as complete.
 

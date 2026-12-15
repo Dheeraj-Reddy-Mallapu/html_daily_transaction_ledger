@@ -15,6 +15,10 @@ A browser-based school accounting app for daily income and expenses, student fee
 - **Authentication:** Email/password sign-in and registration, Google sign-in, and a “Continue Offline” option.
 - **Cloud and local storage:** Supabase fetch/push operations, browser caches, and local fallback paths. Cloud writes depend on authentication, schema compatibility, and RLS permissions.
 
+## Fresh Supabase project: Ledger only
+
+Follow [INTERN_STANDALONE_LEDGER_SETUP.md](INTERN_STANDALONE_LEDGER_SETUP.md). Run the bundled [INSTALL_LEDGER_STANDALONE.sql](INSTALL_LEDGER_STANDALONE.sql), create and provision your Auth user, register your project in the existing PIN service, and run the app. This path needs no Teacher Diary repository or production shared-schema bootstrap.
+
 ## Run locally
 
 No build step or npm installation is required for the browser app. Use a modern browser and a static HTTP server. The Supabase JavaScript SDK v2 and PapaParse 5.4.1 load from CDNs, so loading these dependencies requires internet access.
