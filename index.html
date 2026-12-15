@@ -13,6 +13,8 @@
     <!-- Papa Parse for CSV -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js">
     </script>
+    <script src="academic-xlsx.js"></script>
+    <script src="academic-import.js?v=4.8"></script>
     <!-- Local Configuration -->
     <!-- Config loaded from .env -->
     <style>
@@ -320,6 +322,13 @@
         .btn-sm {
             padding: 4px 14px;
             font-size: 12px;
+        }
+
+        #academicImportConfirm:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
         }
 
         .btn-xs {
@@ -2596,7 +2605,7 @@
                             <span>👥</span> Student Directory
                         </button>
                         <button class="btn btn-outline"
-                            onclick="window.isImportingStudentCSV = true; document.getElementById('studentCsvImportInput').click()"
+                            onclick="showStudentCsvImportModal()"
                             title="Bulk import students from CSV">
                             <span>📥</span> Import Student CSV
                         </button>
@@ -3563,7 +3572,7 @@
                     <h3>👥 Student Directory Management</h3>
                     <div class="flex-row gap-8">
                         <button class="btn btn-primary"
-                            onclick="window.isImportingStudentCSV = true; document.getElementById('studentCsvImportInput').click()">📤
+                            onclick="showStudentCsvImportModal()">📤
                             Import Student
                             CSV</button>
                         <input type="file" id="studentCsvImportInput" accept=".csv" style="display:none"
@@ -3669,6 +3678,111 @@
             </div>
         </div>
 
+        <div id="academicImportModal" class="modal-overlay" style="display:none; z-index:1200;" onclick="if(event.target.id==='academicImportModal') closeAcademicImportModal()">
+            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="academicImportTitle" style="max-width:1150px; width:96%; max-height:94vh; overflow:auto;">
+                <button class="modal-close" aria-label="Close" onclick="closeAcademicImportModal()">✕</button>
+                <h3 id="academicImportTitle">Import academic-year workbook</h3>
+                <p style="margin:12px 0;">Use the standard Students, Fee_Assessments and Payments sheets. Review the template before preparing your school’s data.</p>
+                <details><summary>Show template format</summary><div class="bulk-table-wrap"><table class="bulk-table">
+                    <thead><tr><th>Sheet</th><th>Example</th><th>Meaning</th></tr></thead>
+                    <tbody><tr><td>Students</td><td>S001, Sample Student, 2026-27, 5</td><td>One enrollment per student and academic year</td></tr>
+                    <tr><td>Fee_Assessments</td><td>S001, 2026-27, Tuition, 25000</td><td>Annual agreed fee</td></tr>
+                    <tr><td>Payments</td><td>S001-2026-TUI-001, S001, 2026-27, Tuition, 10000</td><td>Historical collection; term, receipt and date are optional</td></tr></tbody>
+                </table></div></details>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; margin:16px 0;">
+                    <button class="btn btn-outline" onclick="downloadAcademicTemplate()">Download Excel template</button>
+                    <button class="btn btn-outline" onclick="openAcademicImportManager()">Manage import tags</button>
+                    <label class="btn btn-primary" for="academicWorkbookInput">Choose workbook &amp; preview</label>
+                    <input id="academicWorkbookInput" type="file" accept=".xlsx,.json" onchange="previewAcademicWorkbook(event)" style="max-width:300px;">
+                </div>
+                <p id="academicImportStatus" role="status" aria-live="polite"></p>
+                <div id="academicImportSetupHelp" hidden style="margin:12px 0; padding:12px; background:#fff7ed; border-radius:10px;">
+                    <p>The connected school database needs the current import API.</p>
+                    <p><a href="INSTALL_ACADEMIC_IMPORT.sql" download>Download database setup SQL</a>. Run the entire file in this school's Supabase SQL Editor, then reload the app.</p>
+                    <p>The setup installs the import functions and refreshes the API cache. It does not import or delete school data.</p>
+                </div>
+                <div id="academicImportProgress" hidden style="margin:12px 0; padding:12px; background:#f1f5f9; border-radius:10px;">
+                    <div id="academicImportProgressLabel" role="status" aria-live="polite" style="font-weight:600; margin-bottom:8px;"></div>
+                    <progress id="academicImportProgressBar" max="3" value="0" aria-labelledby="academicImportProgressLabel" style="width:100%; height:16px;"></progress>
+                    <div id="academicImportProgressDetail" class="text-muted text-sm" style="margin-top:6px;"></div>
+                </div>
+                <div style="display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin:12px 0;">
+                    <label>Import tag prefix <input id="academicImportTagPrefix" type="text" maxlength="80" value="Import" style="display:block; padding:8px;" oninput="updateAcademicImportTag()"></label>
+                    <label>Today's date <input id="academicImportTagDate" type="date" readonly style="display:block; padding:8px;"></label>
+                    <span>Tag: <strong id="academicImportTagLabel"></strong></span>
+                </div>
+                <div id="academicImportPreview" hidden>
+                    <p id="academicImportSummary" style="margin:12px 0; font-weight:600;"></p>
+                    <p>Student codes identify students across years. Edit a code to map to an existing admission number only after checking the student’s identity. Repeated receipt groups start unselected. Existing conflicting records are never overwritten.</p>
+                    <div id="academicImportTotals" style="overflow:auto; margin:12px 0;"></div>
+                    <div id="academicImportRows"></div>
+                    <button class="btn btn-outline" onclick="downloadReviewedAcademicImport()" style="margin-top:12px;">Download reviewed JSON</button>
+                    <details open style="margin:12px 0;"><summary>Validation and warnings</summary><div id="academicImportChecks" style="max-height:240px; overflow:auto; padding-left:20px;"></div></details>
+                    <label style="display:block; margin:12px 0;"><input type="checkbox" id="academicImportAcknowledge"> I checked the destination school, academic years, student identities, source issues and selected payments. Import these collections as historical balances without posting ledger income.</label>
+                </div>
+                <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:16px;">
+                    <button class="btn btn-outline" onclick="closeAcademicImportModal()">Close</button>
+                    <button class="btn btn-success" id="academicImportConfirm" disabled aria-disabled="true" aria-describedby="academicImportReadiness" onclick="confirmAcademicWorkbook()">Confirm &amp; Import</button>
+                </div>
+                <p id="academicImportReadiness" class="text-muted text-sm" style="text-align:right; margin-top:8px;" role="status">Choose a valid file to preview.</p>
+            </div>
+        </div>
+
+        <!-- Student CSV template and upload -->
+        <div id="academicImportManagerModal" class="modal-overlay" style="display:none; z-index:1250;" onclick="if(event.target.id==='academicImportManagerModal') closeAcademicImportManager()">
+            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="academicImportManagerTitle" style="max-width:1100px; width:96%; max-height:94vh; overflow:auto;">
+                <button class="modal-close" aria-label="Close" onclick="closeAcademicImportManager()">✕</button>
+                <h3 id="academicImportManagerTitle">Manage tagged imports</h3>
+                <p style="margin:12px 0;">Choose a tag, select its imports, and preview everything that will be removed. Existing records that an import reused are kept. Later edits and dependent school records can block deletion.</p>
+                <div style="display:flex; gap:12px; flex-wrap:wrap; margin:12px 0;">
+                    <label>Import tag <select id="academicImportTagFilter" onchange="filterAcademicImports()" style="padding:8px;"></select></label>
+                    <button class="btn btn-outline" onclick="selectAllAcademicImports(true)">Select all with this tag</button>
+                    <button class="btn btn-outline" onclick="selectAllAcademicImports(false)">Clear selection</button>
+                    <button class="btn btn-outline" onclick="openAcademicImportManager()">Refresh</button>
+                </div>
+                <p id="academicImportManagerStatus" role="status" aria-live="polite"></p>
+                <div style="overflow:auto; max-height:360px; margin:12px 0;"><table class="bulk-table">
+                    <thead><tr><th>Select</th><th>Tag</th><th>File</th><th>Imported</th><th>New students</th><th>Enrollments</th><th>Assessments</th><th>Payments</th></tr></thead>
+                    <tbody id="academicImportBatchRows"></tbody>
+                </table></div>
+                <div id="academicImportDeletePreview" hidden>
+                    <h4>Deletion preview</h4><div id="academicImportDeleteDetails" style="margin:12px 0;"></div>
+                    <label><input type="checkbox" id="academicImportDeleteAcknowledge" onchange="updateAcademicDeleteButton()"> Delete the selected imports and their owned records shown above. This cannot be undone.</label>
+                </div>
+                <div style="display:flex; gap:10px; justify-content:flex-end; margin-top:16px;">
+                    <button class="btn btn-outline" onclick="closeAcademicImportManager()">Close</button>
+                    <button class="btn btn-outline" id="academicImportPreviewDeleteBtn" onclick="previewAcademicImportDeletion()">Preview deletion</button>
+                    <button class="btn btn-danger" id="academicImportDeleteBtn" disabled onclick="deleteSelectedAcademicImports()">Delete selected imports</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Student CSV template and upload -->
+        <div id="studentCsvImportModal" class="modal-overlay" style="display:none; z-index:1150;"
+            onclick="if(event.target.id==='studentCsvImportModal') hideStudentCsvImportModal()">
+            <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="studentCsvImportTitle"
+                style="max-width:900px; width:95%; max-height:90vh; overflow-y:auto;">
+                <button class="modal-close" aria-label="Close" onclick="hideStudentCsvImportModal()">✕</button>
+                <div class="modal-header"><h3 id="studentCsvImportTitle">📥 Import Student CSV</h3></div>
+                <p>Download the template and replace the sample row with your students. Admission number and student name are required; other fields are optional.</p>
+                <div class="bulk-table-wrap" style="overflow-x:auto;">
+                    <table class="bulk-table">
+                        <caption style="text-align:left; padding:8px;">Template preview — example data</caption>
+                        <thead><tr><th>admission_no</th><th>student_name</th><th>roll_number</th><th>class</th><th>section</th><th>father_name</th><th>phone</th><th>Tuition Fee</th><th>Tuition Remarks</th></tr></thead>
+                        <tbody><tr><td>ADM001</td><td>Sample Student</td><td>1</td><td>5</td><td>A</td><td>Sample Parent</td><td>9876543210</td><td>1500</td><td>Monthly tuition</td></tr></tbody>
+                    </table>
+                </div>
+                <p class="text-muted text-sm">Add fee columns such as Transport Fee and matching Transport Remarks as needed. Fee amounts must be numbers. You can review students and select an academic year before confirming the import.</p>
+                <p class="text-muted text-sm">No records change until you select Confirm &amp; Import.</p>
+                <div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:flex-end; margin-top:20px;">
+                    <button class="btn btn-outline" onclick="hideStudentCsvImportModal()">Cancel</button>
+                    <button class="btn btn-outline" onclick="downloadStudentCsvTemplate()">📥 Download template</button>
+                    <button class="btn btn-outline" onclick="hideStudentCsvImportModal(); openAcademicImportModal()">Import academic-year workbook</button>
+                    <button class="btn btn-primary" onclick="chooseStudentCsvFile()">Choose CSV &amp; Preview</button>
+                </div>
+            </div>
+        </div>
+
         <!-- CSV Preview Modal -->
         <div id="csvPreviewModal" class="modal-overlay" style="display:none; z-index: 1150;"
             onclick="if(event.target.id==='csvPreviewModal') hideCsvPreviewModal()">
@@ -3677,6 +3791,7 @@
                 <button class="modal-close" onclick="hideCsvPreviewModal()">✕</button>
                 <div class="modal-header">
                     <h3>📥 Student Import CSV Preview</h3>
+                    <p class="text-muted text-sm">Review before importing. Matching admission numbers update existing students. Fee assignments for selected students in the chosen academic year will be replaced with the CSV values. No changes are saved until you confirm.</p>
                     <div style="display:flex; align-items:center; gap:8px; margin-top:8px;">
                         <label style="font-size:12px; font-weight:600; color:#5e6f8a; text-transform:uppercase;">Import
                             for Academic Year</label>
@@ -4590,7 +4705,8 @@
     <!-- Application Scripts -->
     <script src="dataService.js?v=4.6"></script>
     <script src="faculty.js?v=3.6"></script>
-    <script src="app.js?v=4.6"></script>
+    <script src="app.js?v=4.11"></script>
+    <script src="academic-import-ui.js?v=4.11"></script>
 
 </body>
 

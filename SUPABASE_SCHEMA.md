@@ -13,6 +13,8 @@ Derived from `app.js`, `dataService.js`, `faculty.js`, and the checked-in SQL mi
 | `03_phase3_ledger_rollback_single_school.sql` | Rollback; not a forward setup step |
 | `04_phase3_ledger_pglite_regression_single_school.sql` | Regression checks; not an application migration |
 | `05_faculty_directory_salary_expenses.sql` | Faculty directory, expense payments, reports, and salary RPC |
+| `12_academic_year_import.sql` | Standard workbook imports, yearly enrollments and historical collections |
+| `13_academic_import_tags_and_cleanup.sql` | Dated import tags, ownership journals, reviewed transactional cleanup and stale-sync guards |
 | `roles_query.sql` | Examples of shared user and Ledger access provisioning |
 
 The legacy scripts describe the original application schema. Phase 3 assumes an existing shared database containing `schools`, `users`, and `app_access`, and requires exactly one school. Its prerequisites are not fully created by these application migrations. For an existing deployment, inspect its schema and run the preflight before applying Phase 3, then apply the faculty migration. Do not run `mock_schema.sql` in Supabase: it replaces auth helpers and contains test data and deliberately simplified legacy tables.

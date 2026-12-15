@@ -229,6 +229,9 @@
             supabaseClient = null;
             window.supabaseClient = null;
             currentUser = null;
+            window.dispatchEvent(new Event('academic-import-state-change'));
+            academicEnrollments = [];
+            historicalAcademicPayments = [];
             window.currentUser = null;
             window.App.school = null;
             window.App.supabase = null;
@@ -459,6 +462,9 @@
         async function logout() {
 
             currentUser = null;
+            window.dispatchEvent(new Event('academic-import-state-change'));
+            academicEnrollments = [];
+            historicalAcademicPayments = [];
             userProfileData = null;
             window.currentFacultyList = [];
             try {
@@ -512,24 +518,52 @@
             }
         }
 
-        async function syncAllFromSupabase() {
+        async function fetchAllSchoolRows(table, orderColumn, columns = '*') {
+            const school = await resolveLedgerSchoolId();
+            if (!school) return { data: null, error: new Error('School identity is unavailable.') };
+            const rows = [];
+            for (let offset = 0; ; offset += 500) {
+                const { data, error } = await supabaseClient.from(table).select(columns).eq('school_id', school).order(orderColumn).range(offset, offset + 499);
+                if (error) return { data: null, error };
+                rows.push(...data);
+                if (data.length < 500) return { data: rows, error: null };
+            }
+        }
+
+        async function syncAllFromSupabase({ pullOnly = false, replaceImportedState = false } = {}) {
             if (!supabaseClient || !supaConfig) return;
             try {
                 showToast('⏳ Syncing from Supabase...', 'info', 3000);
 
+                // Imported rows are server-managed, including deleted imports. A stale
+                // browser cache must never recreate them during upload-first sync.
+                let directoryUploadsAllowed = false;
+                const managedStudentCodes = new Set(), managedAssignmentKeys = new Set();
+                if (!replaceImportedState) {
+                    const managed = await fetchAllSchoolRows('academic_import_changes', 'change_order', 'entity,after_row');
+                    directoryUploadsAllowed = !managed.error;
+                    if (managed.error) console.warn('Directory uploads skipped until import ownership can be read (migration 13).');
+                    (managed.data || []).forEach(change => {
+                        const row = change.after_row;
+                        if (change.entity === 'students') managedStudentCodes.add(row.admission_number);
+                        if (change.entity === 'student_fee_assignments') managedAssignmentKeys.add(`${row.student_id}|${row.academic_year}|${row.fee_category_id}`);
+                    });
+                }
+
                 // Upload local fee structures to Supabase first if online
-                if (navigator.onLine) {
+                if (!pullOnly && navigator.onLine) {
                     for (let struct of feeStructures) {
                         await pushFeeStructure(struct);
                     }
                 }
 
                 // Upload local students to Supabase in batches if online
-                if (navigator.onLine && supabaseClient && students.length > 0) {
+                if (!pullOnly && directoryUploadsAllowed && navigator.onLine && supabaseClient && students.length > 0) {
                     const BATCH_SIZE = 50;
                     const schoolId = await resolveLedgerSchoolId();
                     for (let i = 0; i < students.length; i += BATCH_SIZE) {
-                        const chunk = students.slice(i, i + BATCH_SIZE);
+                        const chunk = students.slice(i, i + BATCH_SIZE).filter(student => !managedStudentCodes.has(student.admissionNumber));
+                        if (!chunk.length) continue;
                         try {
                             const cleanChunk = chunk.map(s => ({
                                 ...(schoolId ? { school_id: schoolId } : {}),
@@ -556,11 +590,12 @@
                 }
 
                 // Upload local student fee assignments to Supabase in batches if online
-                if (navigator.onLine && supabaseClient && studentFeeAssignments.length > 0) {
+                if (!pullOnly && directoryUploadsAllowed && navigator.onLine && supabaseClient && studentFeeAssignments.length > 0) {
                     
                         const BATCH_SIZE = 50;
                         for (let i = 0; i < studentFeeAssignments.length; i += BATCH_SIZE) {
-                            const chunk = studentFeeAssignments.slice(i, i + BATCH_SIZE);
+                            const chunk = studentFeeAssignments.slice(i, i + BATCH_SIZE).filter(a => !managedAssignmentKeys.has(`${a.student_id}|${a.academic_year}|${a.fee_category_id}`));
+                            if (!chunk.length) continue;
                             try {
                                 await supabaseClient
                                     .from('student_fee_assignments')
@@ -592,14 +627,13 @@
                 // 3. Fetch students
                 const studentsCleared = localStorage.getItem('school_accountant_students_cleared') === 'true';
                 if (!studentsCleared) {
-                    const { data: remoteStuds, error: studErr } = await supabaseClient
-                        .from('students')
-                        .select('*');
+                    const { data: remoteStuds, error: studErr } = await fetchAllSchoolRows('students', 'id');
+                    if (pullOnly && studErr) throw studErr;
                     if (!studErr && remoteStuds) {
-                        if (remoteStuds.length > 0) {
+                        if (remoteStuds.length > 0 || replaceImportedState || managedStudentCodes.size > 0) {
                             // Seed map with existing local students so local-only records are preserved
                             const studMap = new Map();
-                            students.forEach(s => {
+                            (replaceImportedState ? [] : students.filter(student => !managedStudentCodes.has(student.admissionNumber))).forEach(s => {
                                 if (s && s.admissionNumber) {
                                     studMap.set(String(s.admissionNumber).trim(), s);
                                 }
@@ -627,11 +661,11 @@
                                 populateStudentFilters();
                                 renderStudentDirectory();
                             }
-                        } else if (students.length > 0 && navigator.onLine) {
+                        } else if (!pullOnly && directoryUploadsAllowed && students.length > 0 && navigator.onLine) {
                             // Supabase returned 0 rows, but local students exist: push to Supabase to prevent loss
                             try {
                                 const emptySchoolId = await resolveLedgerSchoolId();
-                                const cleanChunk = students.map(s => ({
+                                const cleanChunk = students.filter(student => !managedStudentCodes.has(student.admissionNumber)).map(s => ({
                                     ...(emptySchoolId ? { school_id: emptySchoolId } : {}),
                                     admission_number: s.admissionNumber,
                                     name: s.name,
@@ -753,9 +787,8 @@
 
                 // 4.8.5. Fetch student_fee_assignments and merge without overwriting newer pending local assignments
                 try {
-                    const { data: remoteAssignments, error: assignErr } = await supabaseClient
-                        .from('student_fee_assignments')
-                        .select('*');
+                    const { data: remoteAssignments, error: assignErr } = await fetchAllSchoolRows('student_fee_assignments', 'id');
+                    if (assignErr && pullOnly) throw assignErr;
                     if (!assignErr && remoteAssignments) {
                         // Collect keys of assignments currently pending in sync queue
                         const pendingQueue = typeof getSyncQueue === 'function' ? getSyncQueue() : [];
@@ -780,7 +813,7 @@
                         const mergedMap = new Map();
 
                         // 1. Seed with current local assignments
-                        studentFeeAssignments.forEach(localAssign => {
+                        (replaceImportedState ? [] : studentFeeAssignments.filter(a => !managedAssignmentKeys.has(`${a.student_id}|${a.academic_year}|${a.fee_category_id}`))).forEach(localAssign => {
                             const key = `${localAssign.student_id}-${localAssign.academic_year}-${localAssign.fee_category_id}`;
                             mergedMap.set(key, localAssign);
                         });
@@ -788,7 +821,7 @@
                         // 2. Merge remote assignments: update only if NOT currently pending newer local modifications
                         remoteAssignments.forEach(remoteAssign => {
                             const key = `${remoteAssign.student_id}-${remoteAssign.academic_year}-${remoteAssign.fee_category_id}`;
-                            if (!pendingKeys.has(key)) {
+                            if (!pendingKeys.has(key) || managedAssignmentKeys.has(`${remoteAssign.student_id}|${remoteAssign.academic_year}|${remoteAssign.fee_category_id}`)) {
                                 mergedMap.set(key, {
                                     id: remoteAssign.id,
                                     student_id: remoteAssign.student_id,
@@ -807,14 +840,14 @@
                         localStorage.setItem(STUDENT_FEE_ASSIGNMENTS_KEY, JSON.stringify(studentFeeAssignments));
                     }
                 } catch (assignErr) {
+                    if (pullOnly) throw assignErr;
                     console.warn("Could not sync student fee assignments from Supabase:", assignErr);
                 }
 
                 // 4.9. Fetch fee_payments
                 try {
-                    const { data: remotePayments, error: paymentErr } = await supabaseClient
-                        .from('fee_payments')
-                        .select('*');
+                    const { data: remotePayments, error: paymentErr } = await fetchAllSchoolRows('fee_payments', 'id');
+                    if (paymentErr && pullOnly) throw paymentErr;
                     if (!paymentErr && remotePayments) {
                         feePayments = remotePayments.map(p => ({
                             id: p.id || null,
@@ -838,8 +871,11 @@
                         localStorage.setItem(FEE_PAYMENTS_KEY, JSON.stringify(feePayments));
                     }
                 } catch (paymentErr) {
+                    if (pullOnly) throw paymentErr;
                     console.warn("Could not sync fee payments metadata from Supabase:", paymentErr);
                 }
+
+                await loadAcademicImportData();
 
                 // 4.95. Fetch faculty expense payments & categories
                 try {
@@ -975,9 +1011,11 @@
 
                 showToast('✅ Synced with Supabase!', 'success');
                 renderAll();
+                return true;
             } catch (e) {
                 console.error("Failed to sync from Supabase:", e);
                 showToast('Sync failed: ' + e.message, 'error');
+                return false;
             }
         }
 
@@ -990,6 +1028,7 @@
             if (session && session.user) {
                 const wasSignedOut = !currentUser;
                 currentUser = session.user;
+                window.dispatchEvent(new Event('academic-import-state-change'));
                 window.currentUser = session.user;
                 if (loginView) loginView.style.display = 'none';
                 if (dashboardView) dashboardView.style.display = 'block';
@@ -1057,6 +1096,9 @@
                 }
             } else {
                 currentUser = null;
+                window.dispatchEvent(new Event('academic-import-state-change'));
+                academicEnrollments = [];
+                historicalAcademicPayments = [];
                 userProfileData = null;
                 const offlineBanner = document.getElementById('offlineModeBanner');
                 if (offlineBanner) offlineBanner.style.display = 'none';
@@ -1188,6 +1230,115 @@
         function saveTags() {
             localStorage.setItem(TAGS_KEY, JSON.stringify(tags));
         }
+
+        let academicEnrollments = [];
+        let historicalAcademicPayments = [];
+        let academicImportSchool = null;
+
+        function studentsForAcademicYear(year) {
+            return students.flatMap(student => {
+                const known = academicEnrollments.filter(e => e.student_code === student.admissionNumber);
+                const enrollment = known.find(e => e.academic_year === year);
+                if (known.length && !enrollment) return [];
+                if (!enrollment) return [student];
+                const r = enrollment.details;
+                return [{ ...student, class: r.class, section: r.section || '', rollNumber: r.roll_number || '', status: r.status || 'active' }];
+            });
+        }
+
+        async function loadAcademicImportData() {
+            if (!supabaseClient || !currentUser) return;
+            const school = await resolveLedgerSchoolId();
+            if (!school) return;
+            if (academicImportSchool !== school) {
+                academicEnrollments = [];
+                historicalAcademicPayments = [];
+            }
+            async function allRows(table) {
+                const rows = [];
+                for (let offset = 0; ; offset += 500) {
+                    const { data, error } = await supabaseClient.from(table).select('*').eq('school_id', school).order(table === 'academic_enrollments' ? 'student_code' : 'payment_key').order('academic_year').range(offset, offset + 499);
+                    if (error) throw error;
+                    rows.push(...data);
+                    if (data.length < 500) return rows;
+                }
+            }
+            try {
+                const [enrollments, payments] = await Promise.all([allRows('academic_enrollments'), allRows('academic_historical_payments')]);
+                academicEnrollments = enrollments;
+                historicalAcademicPayments = payments;
+                academicImportSchool = school;
+                return true;
+            } catch (e) { console.warn('Academic imports unavailable (apply migration 12):', e.message); }
+            return false;
+        }
+
+        window.academicImportBridge = {
+            isReady: () => Boolean(navigator.onLine && supabaseClient && currentUser && currentUser.email !== 'admin@school.local'),
+            checkBackend: async school => {
+                if (!navigator.onLine || !supabaseClient || !currentUser) throw new Error('Sign in and connect to verify the import setup.');
+                // Installed atomically with the tagged import RPC in migration 13.
+                const { data, error } = await supabaseClient.rpc('list_academic_imports', { p_school_id: school });
+                if (error) throw error;
+                if (!Array.isArray(data)) throw new Error('Unexpected database import setup response.');
+                return true;
+            },
+            school: () => resolveLedgerSchoolId(),
+            existing: () => ({ students, payments: feePayments.concat(historicalAcademicPayments.map(p => ({ ...p, fee_type: p.fee_head }))) }),
+            commit: async (school, filename, payload, tagPrefix, tagDate, onProgress = () => {}) => {
+                if (!navigator.onLine || !supabaseClient || !currentUser) throw new Error('Sign in and connect to the internet before importing.');
+                const { data, error } = await supabaseClient.rpc('import_academic_workbook', { p_school_id: school, p_filename: filename, p_payload: payload, p_tag_prefix: tagPrefix, p_tag_date: tagDate });
+                if (error) throw error;
+                onProgress('refreshing');
+                localStorage.removeItem('school_accountant_students_cleared');
+                try {
+                    if (await syncAllFromSupabase({ pullOnly: true }) === false) throw new Error('Server refresh failed.');
+                    if (!await loadAcademicImportData()) throw new Error('Historical balances could not be refreshed.');
+                    populateFeesAcademicYears();
+                    populateStudentFilters();
+                    renderStudentDirectory();
+                    renderFeesOverview();
+                } catch (refreshError) {
+                    return { ...data, refresh_warning: 'The batch committed; reload to refresh your views. ' + refreshError.message };
+                }
+                return data;
+            }
+        };
+
+        window.academicImportBridge.listImports = async school => {
+            if (!navigator.onLine || !supabaseClient || !currentUser) throw new Error('Sign in and connect to manage imports.');
+            const { data, error } = await supabaseClient.rpc('list_academic_imports', { p_school_id: school });
+            if (error) throw error;
+            return data;
+        };
+        window.academicImportBridge.cleanup = async (school, batchIds, preview) => {
+            if (!navigator.onLine || !supabaseClient || !currentUser) throw new Error('Sign in and connect before deleting imports.');
+            if (typeof getSyncQueue === 'function' && getSyncQueue().length) throw new Error('Sync pending local changes before deleting imports.');
+            const { data, error } = await supabaseClient.rpc('delete_academic_imports', { p_school_id: school, p_batch_ids: batchIds, p_preview: preview });
+            if (error) throw error;
+            if (preview || !data.deleted) return data;
+            // Remove deleted rows from this cache immediately, even if refresh fails.
+            const removedStudents = new Set(data.removed_student_codes || []);
+            const removedAssignments = new Set((data.removed_assignment_ids || []).map(String));
+            const removedCategories = new Set((data.removed_category_ids || []).map(String));
+            students = students.filter(s => !removedStudents.has(s.admissionNumber));
+            (data.restored_students || []).forEach(row => {
+                const student = students.find(s => s.id === row.id || s.admissionNumber === row.admission_number);
+                if (student) Object.assign(student, { class: row.class, section: row.section || '', rollNumber: row.roll_number || '', status: row.status });
+            });
+            studentFeeAssignments = studentFeeAssignments.filter(a => !removedAssignments.has(String(a.id)));
+            categories = categories.filter(c => !removedCategories.has(String(c.id)));
+            academicEnrollments = academicEnrollments.filter(e => !batchIds.includes(e.batch_id));
+            historicalAcademicPayments = historicalAcademicPayments.filter(p => !batchIds.includes(p.batch_id));
+            saveStudents(); saveCategories();
+            localStorage.setItem(STUDENT_FEE_ASSIGNMENTS_KEY, JSON.stringify(studentFeeAssignments));
+            localStorage.removeItem('school_accountant_students_cleared');
+            try {
+                if (await syncAllFromSupabase({ pullOnly: true, replaceImportedState: true }) === false) throw new Error('Server refresh failed.');
+                populateFeesAcademicYears(); populateStudentFilters(); renderStudentDirectory(); renderFeesOverview();
+            } catch (refreshError) { return { ...data, refresh_warning: 'Deletion committed; reload to refresh remaining views. ' + refreshError.message }; }
+            return data;
+        };
 
         function saveStudents() {
             localStorage.setItem(STUDENTS_KEY, JSON.stringify(students));
@@ -5521,6 +5672,34 @@
         // ════════════════════════════════════════════════════════════════
         //  SETTINGS: STUDENT CSV IMPORT
         // ════════════════════════════════════════════════════════════════
+        window.showStudentCsvImportModal = function () {
+            document.getElementById('studentCsvImportModal').style.display = 'flex';
+        };
+
+        window.hideStudentCsvImportModal = function () {
+            document.getElementById('studentCsvImportModal').style.display = 'none';
+        };
+
+        window.chooseStudentCsvFile = function () {
+            window.isImportingStudentCSV = true;
+            document.getElementById('studentCsvImportInput').click();
+        };
+
+        window.downloadStudentCsvTemplate = function () {
+            const csv = Papa.unparse([
+                ['admission_no', 'student_name', 'roll_number', 'class', 'section', 'father_name', 'phone', 'Tuition Fee', 'Tuition Remarks'],
+                ['ADM001', 'Sample Student', '1', '5', 'A', 'Sample Parent', '9876543210', '1500', 'Monthly tuition']
+            ]);
+            const url = URL.createObjectURL(new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' }));
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'student_import_template.csv';
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        };
+
         window.importStudentCSV = function (event) {
             if (!window.isImportingStudentCSV) {
                 console.warn("[Import] Blocked automated CSV import event on page load.");
@@ -5535,6 +5714,10 @@
                 header: true,
                 skipEmptyLines: true,
                 complete: async function (results) {
+                    if (results.errors && results.errors.length) {
+                        showToast('CSV contains formatting errors. Fix the file and try again.', 'error');
+                        return;
+                    }
                     const rows = results.data;
                     if (rows.length === 0) {
                         showToast('CSV file is empty.', 'error');
@@ -5623,6 +5806,7 @@
                     });
 
                     if (parsedData.length > 0) {
+                        hideStudentCsvImportModal();
                         showCsvPreview(parsedData, feeColumns);
                     } else {
                         showToast('No valid students found. Ensure CSV headers contain Name and Admission Number.', 'error');
@@ -5920,7 +6104,7 @@
         }
 
         function getClassesList() {
-            const classes = new Set();
+            const classes = new Set(academicEnrollments.map(e => e.details.class).filter(Boolean));
             students.forEach(s => {
                 if (s.class && s.class.trim() !== '') classes.add(s.class.trim());
             });
@@ -5929,6 +6113,9 @@
 
         function getSectionsList(className) {
             const sections = new Set();
+            academicEnrollments.forEach(e => {
+                if ((!className || e.details.class === className) && e.details.section) sections.add(e.details.section);
+            });
             students.forEach(s => {
                 if (s.section && s.section.trim() !== '' && (!className || s.class === className)) {
                     sections.add(s.section.trim());
@@ -6125,6 +6312,11 @@
                     });
                 });
 
+                historicalAcademicPayments.forEach(p => {
+                    if (p.student_code === student.admissionNumber && p.academic_year === targetAY && p.fee_head.toLowerCase() === feeType.toLowerCase()) {
+                        matchedTxs.push({ txId: `historical:${p.payment_key}`, amount: Number(p.amount), feeMonth: 'April' });
+                    }
+                });
                 return matchedTxs;
             };
 
@@ -6263,7 +6455,7 @@
             if (!year) return;
 
             const stats = {
-                totalStudents: students.length,
+                totalStudents: studentsForAcademicYear(year).length,
                 paid: 0,
                 pending: 0,
                 partial: 0,
@@ -6279,7 +6471,7 @@
             const currentMonth = new Date().getMonth();
             const currentYear = new Date().getFullYear();
 
-            students.forEach(student => {
+            studentsForAcademicYear(year).forEach(student => {
                 const dues = getStudentFeeDues(student, year);
                 const totalDue = dues.reduce((sum, d) => sum + d.structured_amount, 0);
                 const totalPaid = dues.reduce((sum, d) => sum + d.paid_amount, 0);
@@ -6510,7 +6702,7 @@
             const balanceFilter = document.getElementById('feesStatusBalanceFilter')?.value || 'all';
             const statusFilter = document.getElementById('feesStatusFilter')?.value || 'all';
 
-            let filteredStudents = students.filter(s => {
+            let filteredStudents = studentsForAcademicYear(year).filter(s => {
                 if (clsFilter && s.class !== clsFilter) return false;
                 if (secFilter && s.section !== secFilter) return false;
                 if (searchVal) {
@@ -6553,7 +6745,7 @@
                                     <button class="btn btn-primary" onclick="showAddStudentModal()" style="font-weight:600; padding:8px 20px; background: linear-gradient(135deg, #0b2a4a 0%, #1d4b6e 100%);">
                                         <span>➕</span> Add Student
                                     </button>
-                                    <button class="btn btn-outline" onclick="window.isImportingStudentCSV = true; document.getElementById('studentCsvImportInput').click()" style="padding:8px 18px;">
+                                    <button class="btn btn-outline" onclick="showStudentCsvImportModal()" style="padding:8px 18px;">
                                         <span>📥</span> Import Student CSV
                                     </button>
                                 </div>
@@ -6710,7 +6902,7 @@
             const secFilter = document.getElementById('assignSection').value;
             const searchVal = document.getElementById('assignSearchInput').value.toLowerCase().trim();
             
-            let filteredStudents = students.filter(s => {
+            let filteredStudents = studentsForAcademicYear(year).filter(s => {
                 if (clsFilter && s.class !== clsFilter) return false;
                 if (secFilter && s.section !== secFilter) return false;
                 if (searchVal) {
@@ -6754,7 +6946,7 @@
                                     <button class="btn btn-primary" onclick="showAddStudentModal()" style="font-weight:600; padding:8px 20px; background: linear-gradient(135deg, #0b2a4a 0%, #1d4b6e 100%);">
                                         <span>➕</span> Add Student
                                     </button>
-                                    <button class="btn btn-outline" onclick="window.isImportingStudentCSV = true; document.getElementById('studentCsvImportInput').click()" style="padding:8px 18px;">
+                                    <button class="btn btn-outline" onclick="showStudentCsvImportModal()" style="padding:8px 18px;">
                                         <span>📥</span> Import Student CSV
                                     </button>
                                 </div>
@@ -7232,9 +7424,17 @@
 
         window.hideCsvPreviewModal = function() {
             document.getElementById('csvPreviewModal').style.display = 'none';
+            window.tempParsedData = [];
+            window.tempFeeColumns = [];
+            window.tempAllFeeColumns = [];
         };
 
         window.confirmImportCSV = async function() {
+            if (!window.tempParsedData || !window.tempParsedData.length) return;
+            if (!Array.from(document.querySelectorAll('.csv-row-import-checkbox')).some(cb => cb.checked)) {
+                showToast('Select at least one student to import.', 'error');
+                return;
+            }
             const academicYear = document.getElementById('previewAcademicYearSelect').value;
             const parent = getFeesParentCategory();
             if (!parent) {
@@ -7521,7 +7721,7 @@
 
                 let count = 0;
                 let totalOut = 0;
-                students.forEach(student => {
+                studentsForAcademicYear(year).forEach(student => {
                     if (cls && student.class !== cls) return;
                     if (sec && student.section !== sec) return;
 
@@ -7579,7 +7779,7 @@
                     </tr>
                 `;
                 let count = 0;
-                students.forEach(student => {
+                studentsForAcademicYear(year).forEach(student => {
                     if (cls && student.class !== cls) return;
                     if (sec && student.section !== sec) return;
                     const dues = getStudentFeeDues(student, year).filter(d => !catFilter || d.fee_type.toLowerCase() === catFilter.toLowerCase());
@@ -7710,7 +7910,7 @@
                 `;
 
                 const groups = {};
-                students.forEach(student => {
+                studentsForAcademicYear(year).forEach(student => {
                     if (cls && student.class !== cls) return;
                     if (sec && student.section !== sec) return;
                     const key = groupBySection
@@ -7778,7 +7978,7 @@
                     typeAssigned[t] = 0; typeAmounts[t] = 0; typePending[t] = 0; typeCounts[t] = 0;
                 });
 
-                students.forEach(s => {
+                studentsForAcademicYear(year).forEach(s => {
                     getStudentFeeDues(s, year).forEach(d => {
                         const matchType = activeTypes.find(at => at.toLowerCase() === d.fee_type.toLowerCase());
                         if (matchType) {
@@ -8047,8 +8247,9 @@
                 statusBadge.textContent = isInactive ? 'Inactive' : 'Active';
             }
             document.getElementById('ledgerAdmissionNo').textContent = student.admissionNumber;
-            document.getElementById('ledgerRollNo').textContent = student.rollNumber || 'N/A';
-            document.getElementById('ledgerClassSec').textContent = `${student.class || '-'} - ${student.section || '-'}`;
+            const yearStudent = studentsForAcademicYear(year).find(s => s.admissionNumber === admissionNo) || student;
+            document.getElementById('ledgerRollNo').textContent = yearStudent.rollNumber || 'N/A';
+            document.getElementById('ledgerClassSec').textContent = `${yearStudent.class || '-'} - ${yearStudent.section || '-'}`;
             document.getElementById('ledgerFatherName').textContent = student.fatherName || 'N/A';
             document.getElementById('ledgerPhone').textContent = student.phone || 'N/A';
             const ayLabel = document.getElementById('ledgerAcademicYearLabel');
@@ -8209,7 +8410,13 @@
 
             ledgerTxs.sort((a, b) => new Date(b.date) - new Date(a.date));
 
-            if (ledgerTxs.length === 0) {
+            const historicalRows = historicalAcademicPayments.filter(p => p.student_code === student.admissionNumber && p.academic_year === year);
+            historicalRows.forEach(p => {
+                const tr = document.createElement('tr');
+                [p.receipt_number || 'Unknown receipt', p.payment_date || 'Unknown date', p.fee_head, p.payment_method || 'Unknown', `Historical collection${p.term ? ' — Term ' + p.term : ''}. ${p.remarks || ''}`, `₹${Number(p.amount).toFixed(2)}`, 'Historical balance'].forEach(value => { const td = document.createElement('td'); td.textContent = value; tr.appendChild(td); });
+                paymentsBody.appendChild(tr);
+            });
+            if (ledgerTxs.length === 0 && historicalRows.length === 0) {
                 const tr = document.createElement('tr');
                 const td = document.createElement('td');
                 td.colSpan = 7;
@@ -9003,7 +9210,20 @@
                     isDeleted: Boolean(t.isDeleted)
                 });
             });
-            rows.sort((a, b) => new Date(b.date) - new Date(a.date));
+            historicalAcademicPayments.forEach(p => {
+                if (p.student_code !== student.admissionNumber) return;
+                if (fYear !== 'all' && p.academic_year !== fYear) return;
+                if (fHead !== 'all' && p.fee_head.toLowerCase() !== fHead.toLowerCase()) return;
+                const mode = p.payment_method || 'unknown';
+                if (fMode !== 'all' && mode !== fMode) return;
+                if ((fFrom || fTo) && !p.payment_date) return;
+                if (fFrom && p.payment_date < fFrom) return;
+                if (fTo && p.payment_date > fTo) return;
+                rows.push({ txId: null, date: p.payment_date || 'Unknown date', receiptNo: p.receipt_number || 'Unknown receipt', ay: p.academic_year,
+                    head: p.fee_head, amount: Number(p.amount), mode, refNo: p.payment_key, createdBy: 'Workbook import',
+                    remarks: `Historical collection${p.term ? ' — Term ' + p.term : ''}. ${p.remarks || ''}`, status: 'historical balance', isDeleted: false, isHistorical: true });
+            });
+            rows.sort((a, b) => (Date.parse(b.date) || 0) - (Date.parse(a.date) || 0));
             return rows;
         }
 
@@ -9032,7 +9252,7 @@
                         <td style="font-size:11px;">${escapeHtml(String(r.createdBy).slice(0, 18))}</td>
                         <td>${escapeHtml(r.remarks)}</td>
                         <td><span class="badge-status ${r.isDeleted ? 'pending' : 'paid'}">${escapeHtml(r.status)}</span></td>
-                        <td>${!r.isDeleted ? `<button type="button" class="btn btn-outline btn-xs" onclick="printReceiptForTransaction('${escapeHtml(String(r.txId))}')">🖨️</button>` : '—'}</td>
+                        <td>${!r.isDeleted && !r.isHistorical ? `<button type="button" class="btn btn-outline btn-xs" onclick="printReceiptForTransaction('${escapeHtml(String(r.txId))}')">🖨️</button>` : '—'}</td>
                     </tr>
                 `;
             }).join('');
