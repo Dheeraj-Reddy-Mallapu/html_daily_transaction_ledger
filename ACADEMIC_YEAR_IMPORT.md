@@ -120,7 +120,8 @@ Source summaries are reconciliation evidence, never additional transactions.
 
 Apply [12_academic_year_import.sql](12_academic_year_import.sql) after the existing
 forward migrations through 11, then apply
-[13_academic_import_tags_and_cleanup.sql](13_academic_import_tags_and_cleanup.sql).
+[13_academic_import_tags_and_cleanup.sql](13_academic_import_tags_and_cleanup.sql) and
+[14_student_section_enrollments.sql](14_student_section_enrollments.sql).
 This repository change does not apply a migration to
 a live database or import the DPSS files into a connected school automatically.
 
@@ -128,7 +129,7 @@ If the API reports `Could not find the function public.import_academic_workbook`
 with `p_tag_prefix` and `p_tag_date`, run the entire
 [INSTALL_ACADEMIC_IMPORT.sql](INSTALL_ACADEMIC_IMPORT.sql) in the connected school's
 Supabase SQL Editor, then reload the app. This single atomic installer contains
-the current migrations 12 and 13, verifies the five-argument RPC, removes a leftover
+the current migrations 12 through 14, verifies the five-argument RPC, removes a leftover
 legacy public overload, and reloads the PostgREST schema cache. It is rerunnable
 and does not import workbooks or delete school records. Existing migrations
 through 11 remain prerequisites. Rebuild the installer after migration edits with
@@ -299,3 +300,19 @@ python3 scripts/link_dpss_historical_admissions.py
 Export XLSX with `scripts/export_academic_workbooks.mjs`, using `ARTIFACT_RUNTIME`
 pointing to a temporary directory with the bundled artifact-tool node_modules
 linked. Conversion does not require credentials or contact a school database.
+
+## Student section rolls
+
+In the Students worksheet, repeat a student code for each section in the same
+academic year. The first row remains the main enrollment for fees. Add the
+section's roll number in each row, or set `roll_from_admission` to `yes` for a
+special section. Keep long or zero-padded numbers in text cells. The
+[example worksheet rows](templates/student_section_enrollments_example.csv)
+show two sections with different roll numbers.
+
+Ledger administrators can open **View Students → Sections** to add or move an
+enrollment, change a roll number, or mark a student as having left a section.
+The OMR app uses active section rows for the teacher's selected quiz assignment.
+Migration 14 backfills unambiguous roll numbers from prior academic imports.
+Create or correct section rows for existing students whose year or roll is
+missing, or whose historical roll conflicts with another student's.

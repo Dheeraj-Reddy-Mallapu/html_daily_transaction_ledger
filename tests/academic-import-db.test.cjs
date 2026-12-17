@@ -228,4 +228,47 @@ test('academic import transaction, isolation, replay and live-payment balance ch
         assert.match(rows[0].signature, /uuid,text,jsonb,text,date/);
         assert.equal((await commit(payload())).already_imported, true);
     });
+    await t.test('section enrollments keep rolls by year and section and clean up with the workbook', async () => {
+        const data = { format_version: 1, Students: [
+            { student_code: 'OMR-LEDGER', student_name: 'Synthetic Student', academic_year: '2026-27',
+                class: '6', section: 'A', roll_number: '00012', status: 'active' },
+            { student_code: 'OMR-LEDGER', student_name: 'Synthetic Student', academic_year: '2026-27',
+                class: '6', section: 'B', roll_number: '9000000012', status: 'active' },
+            { student_code: 'OMR-LEDGER', student_name: 'Synthetic Student', academic_year: '2027-28',
+                class: '7', section: 'A', roll_number: '48', status: 'active' },
+        ], Fee_Assessments: [], Payments: [], Review_Issues: [] };
+        assert.deepEqual(api.validate(data).errors, []);
+        const result = await tagged(api.normalize(data));
+        const selected = await db.query('select academic_year, class, section, roll_number from student_section_enrollments where batch_id = $1 order by academic_year, section', [result.id]);
+        assert.deepEqual(selected.rows, data.Students.map(({ academic_year, class: cls, section, roll_number }) => ({ academic_year, class: cls, section, roll_number })));
+        const duplicate = structuredClone(data);
+        duplicate.Students.push(duplicate.Students[0]);
+        assert.match(api.validate(duplicate).errors[0], /duplicate student/);
+        await assert.rejects(tagged(api.normalize(duplicate)), /Duplicate Students row/);
+        const sameRoll = structuredClone(data);
+        sameRoll.Students = [{ ...sameRoll.Students[0], student_code: 'OTHER-LEDGER', roll_number: '12' }];
+        await assert.rejects(tagged(api.normalize(sameRoll)), /Roll number .*already used/);
+        assert.equal((await cleanup([result.id])).counts.section_enrollments, 3);
+        await cleanup([result.id], false);
+        assert.equal((await db.query('select count(*)::int n from student_section_enrollments where batch_id = $1', [result.id])).rows[0].n, 0);
+    });
+    await t.test('special-section roll follows the admission number and admin can mark enrollment left', async () => {
+        const data = { format_version: 1, Students: [{ student_code: '9000000123', student_name: 'Synthetic Special',
+            academic_year: '2026-27', class: '6', section: 'Special', status: 'active', roll_from_admission: 'yes' }],
+            Fee_Assessments: [], Payments: [], Review_Issues: [] };
+        assert.deepEqual(api.validate(data).errors, []);
+        const result = await tagged(api.normalize(data));
+        const section = (await db.query('select id, student_id, roll_number from student_section_enrollments where batch_id = $1', [result.id])).rows[0];
+        assert.equal(section.roll_number, '9000000123');
+        await db.query("update students set admission_number = '9000000456' where id = $1", [section.student_id]);
+        assert.equal((await db.query('select roll_number from student_section_enrollments where id = $1', [section.id])).rows[0].roll_number, '9000000456');
+        const args = [SCHOOL, section.id, section.student_id];
+        const edit = "select save_student_section_enrollment($1, $2, $3, '2026-27', '6', 'Special', '', true, 'left') as saved";
+        await assert.rejects(db.query(edit, args), /Only a Ledger admin/);
+        await db.exec("set test.role = 'admin'");
+        const changed = (await db.query(edit, args)).rows[0].saved;
+        assert.equal(changed.status, 'left');
+        assert.equal(changed.roll_number, '9000000456');
+        assert.ok((await cleanup([result.id])).blockers.some(blocker => blocker.includes('section enrollment')));
+    });
 });

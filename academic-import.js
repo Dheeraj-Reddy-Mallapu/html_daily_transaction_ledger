@@ -2,7 +2,7 @@
 (function (root) {
     'use strict';
     const columns = {
-        Students: ['student_code', 'student_name', 'academic_year', 'class', 'admission_number', 'section', 'roll_number', 'parent_name', 'phone', 'status'],
+        Students: ['student_code', 'student_name', 'academic_year', 'class', 'admission_number', 'section', 'roll_number', 'parent_name', 'phone', 'status', 'roll_from_admission'],
         Fee_Assessments: ['student_code', 'academic_year', 'fee_head', 'agreed_amount', 'gross_amount', 'discount_amount', 'remarks'],
         Payments: ['payment_key', 'student_code', 'academic_year', 'fee_head', 'amount', 'term', 'receipt_number', 'payment_date', 'payment_method', 'remarks'],
         Review_Issues: ['source_file', 'source_sheet', 'source_row', 'field', 'original_value', 'issue', 'proposed_resolution']
@@ -31,7 +31,10 @@
                 for (const f of ['agreed_amount', 'gross_amount', 'discount_amount', 'amount']) {
                     if (fields.includes(f) && row[f] !== '') row[f] = Number(row[f]);
                 }
-                if (sheet === 'Students') row.status ||= 'active';
+                if (sheet === 'Students') {
+                    row.status ||= 'active';
+                    if (!row.roll_from_admission) delete row.roll_from_admission;
+                }
                 return row;
             });
         }
@@ -42,7 +45,7 @@
         let data;
         try { data = normalize(input); } catch (e) { return { errors: [e.message], warnings, data: null }; }
         if (!data.Students.length) errors.push('Students must contain at least one enrollment.');
-        const enrollments = new Set(), assessments = new Set(), payments = new Set(), receipts = new Set();
+        const enrollments = new Set(), sectionRows = new Set(), assessments = new Set(), payments = new Set(), receipts = new Set();
         const studentNames = new Map();
         for (const sheet of Object.keys(required)) {
             data[sheet].forEach((r, i) => {
@@ -50,8 +53,13 @@
                 for (const f of required[sheet]) if (r[f] === '') errors.push(`${location}: ${f} is required.`);
                 if (!/^\d{4}-\d{2}$/.test(r.academic_year) || Number(r.academic_year.slice(5)) !== (Number(r.academic_year.slice(0, 4)) + 1) % 100) errors.push(`${location}: use academic year YYYY-YY.`);
                 if (sheet === 'Students') {
-                    if (enrollments.has(key(r))) errors.push(`${location}: duplicate student/year.`);
+                    const sectionKey = JSON.stringify([key(r), r.class.toLowerCase(), r.section.toLowerCase()]);
+                    if (sectionRows.has(sectionKey)) errors.push(`${location}: duplicate student, year, class and section.`);
+                    sectionRows.add(sectionKey);
                     enrollments.add(key(r));
+                    if (r.roll_from_admission && !/^(true|false|yes|no|y|n|0|1)$/i.test(r.roll_from_admission)) {
+                        errors.push(`${location}: roll_from_admission must be yes or no.`);
+                    }
                     if (!['active', 'inactive'].includes(r.status)) errors.push(`${location}: status must be active or inactive.`);
                     const name = r.student_name.toLowerCase().replace(/\s+/g, ' ');
                     if (studentNames.has(r.student_code) && studentNames.get(r.student_code) !== name) errors.push(`${location}: student code has conflicting names.`);

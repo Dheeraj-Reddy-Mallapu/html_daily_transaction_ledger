@@ -5198,6 +5198,90 @@
         //  STUDENT DIRECTORY VIEW RESUMES
         // ════════════════════════════════════════════════════════════════
 
+        function canManageStudentSections() {
+            const access = window.currentLedgerAccess;
+            return access?.is_active && ['admin', 'super_admin'].includes(access.app_role);
+        }
+
+        async function openStudentSections(student) {
+            if (!student?.id || !supabaseClient || !canManageStudentSections()) return;
+            const db = supabaseClient;
+            const dialog = document.getElementById('studentSectionsDialog');
+            const form = document.getElementById('studentSectionsForm');
+            const status = document.getElementById('studentSectionsStatus');
+            const fields = form.elements;
+            const enrollment = fields.namedItem('enrollment');
+            const year = fields.namedItem('year');
+            const classField = fields.namedItem('class');
+            const section = fields.namedItem('section');
+            const roll = fields.namedItem('roll');
+            const fromAdmission = fields.namedItem('fromAdmission');
+            const state = fields.namedItem('status');
+            const submit = form.querySelector('button[type="submit"]');
+            let items = [];
+            let schoolId;
+            const updateRoll = () => {
+                roll.readOnly = fromAdmission.checked;
+                if (fromAdmission.checked) roll.value = student.admissionNumber;
+            };
+            function populate() {
+                const selected = items.find(item => item.id === enrollment.value);
+                year.value = selected?.academic_year || '';
+                classField.value = selected?.class ?? student.class ?? '';
+                section.value = selected?.section ?? student.section ?? '';
+                roll.value = selected?.roll_number ?? student.rollNumber ?? '';
+                fromAdmission.checked = selected?.roll_from_admission ?? false;
+                state.value = selected?.status || 'active';
+                updateRoll();
+            }
+            async function load(selected = '') {
+                const { data, error } = await db.from('student_section_enrollments')
+                    .select('id, academic_year, class, section, roll_number, roll_from_admission, status')
+                    .eq('school_id', schoolId).eq('student_id', student.id).order('academic_year', { ascending: false });
+                if (error) throw error;
+                items = data;
+                enrollment.replaceChildren(new Option('Add enrollment', ''),
+                    ...items.map(item => new Option([item.academic_year, item.class, item.section, item.status].filter(Boolean).join(' / '), item.id)));
+                enrollment.value = selected;
+                populate();
+            }
+            document.getElementById('studentSectionsTitle').textContent = student.name + ' · Section enrollments';
+            document.getElementById('studentSectionsClose').onclick = () => dialog.close();
+            enrollment.onchange = populate;
+            fromAdmission.onchange = updateRoll;
+            submit.disabled = true;
+            status.textContent = 'Loading enrollments…';
+            if (!dialog.open) dialog.showModal();
+            try {
+                schoolId = await resolveLedgerSchoolId();
+                await load();
+                status.textContent = '';
+                submit.disabled = false;
+            } catch (error) {
+                status.textContent = error.message;
+                return;
+            }
+            form.onsubmit = async event => {
+                event.preventDefault();
+                if (submit.disabled || db !== supabaseClient || !canManageStudentSections()) return;
+                submit.disabled = true;
+                try {
+                    const { data, error } = await db.rpc('save_student_section_enrollment', {
+                        p_school_id: schoolId, p_id: enrollment.value || null, p_student_id: student.id,
+                        p_academic_year: year.value, p_class: classField.value, p_section: section.value,
+                        p_roll_number: roll.value, p_roll_from_admission: fromAdmission.checked, p_status: state.value
+                    });
+                    if (error) throw error;
+                    await load(data.id);
+                    status.textContent = 'Enrollment saved.';
+                } catch (error) {
+                    status.textContent = error.message;
+                } finally {
+                    submit.disabled = false;
+                }
+            };
+        }
+
         window.openStudentDirectory = function() {
             // Reset filters & page size dropdown on open to clean up state
             document.getElementById('studentSearchInput').value = '';
@@ -5500,11 +5584,15 @@
                     <td data-label="Actions" style="white-space:nowrap;">
                         <button class="btn btn-success btn-xs" onclick="hideStudentDirectoryModal(); openCollectFeeModal('${escapeHtml(s.admissionNumber)}')" title="Collect Fee">💳 Fee</button>
                         <button class="btn btn-primary btn-xs" onclick="hideStudentDirectoryModal(); showFeeLedger('${escapeHtml(s.admissionNumber)}')" title="Open Fee Ledger">📒 Ledger</button>
+                        ${s.id && canManageStudentSections() ? `<button type="button" class="btn btn-outline btn-xs btn-student-sections" data-student-id="${escapeHtml(s.id)}">Sections</button>` : ''}
                         <button class="btn btn-outline btn-xs btn-view-student-tx" data-admission="${escapeHtml(s.admissionNumber)}" data-name="${escapeHtml(s.name)}">🔍 Tx</button>
                     </td>
                 </tr>
             `).join('');
 
+            tableBody.querySelectorAll('.btn-student-sections').forEach(button => {
+                button.onclick = () => openStudentSections(pageItems.find(student => student.id === button.dataset.studentId));
+            });
             tableBody.querySelectorAll('.btn-view-student-tx').forEach(btn => {
                 btn.addEventListener('click', () => {
                     viewStudentTransactions(btn.dataset.admission, btn.dataset.name);
