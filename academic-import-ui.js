@@ -311,7 +311,7 @@
             if (await window.academicImportBridge.school() !== managerSchool) throw new Error('School changed. Refresh the import list.');
             const result = await window.academicImportBridge.cleanup(managerSchool, ids, true);
             byId('academicImportDeletePreview').hidden = false;
-            const labels = { batches: 'Imports', enrollments: 'Enrollments', assessments: 'Source assessments', historical_payments: 'Historical payments', new_students: 'Import-created students', student_updates: 'Student updates to restore', new_fee_assignments: 'Import-created fee assignments', new_categories: 'Import-created categories' };
+            const labels = { batches: 'Imports', enrollments: 'Enrollments', section_enrollments: 'Section enrollments', assessments: 'Source assessments', historical_payments: 'Historical payments', new_students: 'Import-created students', student_updates: 'Student updates to restore', new_fee_assignments: 'Import-created fee assignments', new_categories: 'Import-created categories' };
             byId('academicImportDeleteDetails').innerHTML = `<ul>${Object.entries(result.counts || {}).map(([k, v]) => `<li>${esc(labels[k] || k)}: <b>${esc(v)}</b></li>`).join('')}</ul>` + (result.blockers?.length ? `<p>Deletion is blocked:</p><ul>${result.blockers.map(b => `<li>${esc(b)}</li>`).join('')}</ul>` : '<p>Existing reused records and the import audit are kept.</p>');
             previewIds = ids; previewCanDelete = result.can_delete;
             managerStatus(result.can_delete ? 'Review the counts, then confirm deletion below.' : 'The selected imports cannot be deleted until the listed issues are resolved.');
