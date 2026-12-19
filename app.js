@@ -964,6 +964,14 @@
 
                 checkUserProfile(user, wasSignedOut);
 
+                // Load the school's students and other server records once per sign-in, so a new
+                // browser shows the Student Directory without a manual "Sync Now" click. Pull only:
+                // a fresh sign-in must not upload whatever an older session left in this browser.
+                if (wasSignedOut && !isOfflineMode && navigator.onLine && supabaseClient) {
+                    syncAllFromSupabase({ pullOnly: true })
+                        .catch(err => console.warn('Initial pull after sign-in failed:', err));
+                }
+
                 // Fetch fresh faculty and payments for the logged-in user in background
                 if (window.DataService && typeof window.DataService.getFaculty === 'function') {
                     window.DataService.getFaculty().then(() => {
