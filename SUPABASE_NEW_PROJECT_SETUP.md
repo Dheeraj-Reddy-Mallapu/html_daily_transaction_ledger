@@ -64,7 +64,7 @@ Run each applicable migration in full, inspect errors, and stop at the first fai
 | 4 | [02_phase3_ledger_migration_single_school.sql](02_phase3_ledger_migration_single_school.sql) | Required: ownership/user columns, backfill, foreign keys, context/audit triggers, authenticated Ledger RLS and grants. Requires `schools`, `users`, `app_access` already present. |
 | 5 | [05_faculty_directory_salary_expenses.sql](05_faculty_directory_salary_expenses.sql) | Required for faculty: faculty directory/categories/payment history, context validation, RLS, reports, initial `pay_faculty_salary` RPC. |
 | 6 | [06_fix_transactions_id_sequence_and_faculty_salary.sql](06_fix_transactions_id_sequence_and_faculty_salary.sql) | Transaction ID sequence/default and salary RPC correction. Run after 05; later 09 supersedes salary RPC implementation. |
-| 7 | [07_fix_ledger_faculty_multi_user_access.sql](07_fix_ledger_faculty_multi_user_access.sql) | Historical access helpers, faculty policies, and Auth-user access backfill. Has broad authorization side effects; see section 5. Never leave this as the final access migration. |
+| 7 | [07_fix_ledger_faculty_multi_user_access.sql](07_fix_ledger_faculty_multi_user_access.sql) | `public.users` profile backfill and faculty policies. Grants no Ledger access (older versions did; see section 5). |
 | 8 | [08_fix_student_import_and_fee_assignments_rls.sql](08_fix_student_import_and_fee_assignments_rls.sql) | Student/fee ownership defaults, authenticated grants and RLS. Required before 09 in the repository's historical sequence. |
 | 9 | [09_student_fee_faculty_expense_indexing.sql](09_student_fee_faculty_expense_indexing.sql) | Essential current schema: UUID student identity, fee assignment/payment links, discounts, status, person-linked transactions, strict access helpers/RLS, atomic fee/faculty RPCs, faculty reporting updates. |
 | 10 | [10_diary_shared_students_faculty_rls.sql](10_diary_shared_students_faculty_rls.sql) | Shared-directory read policies for active Diary users and `has_diary_access()`. Apply for shared Diary/Ledger deployments and before the unmodified 11, which references this helper. Does not itself grant Diary users financial access. |
@@ -73,6 +73,7 @@ Run each applicable migration in full, inspect errors, and stop at the first fai
 | Alternative 12a | [12_academic_year_import.sql](12_academic_year_import.sql) | Instead of the combined installer: academic import/enrollment/assessment/historical-payment tables, atomic workbook import, revised fee payment RPC handling historical collections. |
 | Alternative 12b | [13_academic_import_tags_and_cleanup.sql](13_academic_import_tags_and_cleanup.sql) | Run after standalone 12: tagged import batches, ownership journal, cleanup/list RPCs, deletion protections, and five-argument import RPC used by the UI. |
 | Provisioning | [roles_query.sql](roles_query.sql) | Example inserts for `public.users` and Ledger roles. Replace placeholders; execute only the intended role block per user. The file assigns accountant and then principal to the same example address if run unchanged. |
+| Review only | [15_review_ledger_access_after_07.sql](15_review_ledger_access_after_07.sql) | Read-only list of Ledger `app_access` rows, for projects that ran the old 07 backfill. Changes nothing; see section 5. |
 | Test only | [04_phase3_ledger_pglite_regression_single_school.sql](04_phase3_ledger_pglite_regression_single_school.sql) | Regression SQL for a disposable test harness. Not an installation migration. |
 | Test only | [mock_schema.sql](mock_schema.sql) | Mock Auth functions/tables and dummy data. **Never run on a real Supabase project.** |
 | Recovery only | [03_phase3_ledger_rollback_single_school.sql](03_phase3_ledger_rollback_single_school.sql) | Phase 3 rollback; not part of installation and not a complete rollback of later migrations. |
@@ -83,11 +84,11 @@ Choose **either** `INSTALL_ACADEMIC_IMPORT.sql` **or** standalone `12` followed 
 
 ## 5. Access migration caveat: 07
 
-The executable migration 07 backfills every existing `auth.users` account into `public.users` and creates/reactivates Ledger access. New access rows get `accountant`. It also broadens helper functions. Running 09 later restores strict helper checks, but **does not undo access rows granted/reactivated by 07**.
+Older versions of 07 gave every existing `auth.users` account an active Ledger `accountant` row in `public.app_access` (and re-activated deactivated Ledger rows), and added `OR TRUE` to the access helpers. On a project shared with LevelUp and Teacher Diary that made every teacher a Ledger accountant. The current 07 does neither: it only backfills `public.users` profile rows and re-asserts the faculty policies. Ledger access comes only from an active `app_access` row with `app_name = 'ledger'` that an admin adds (see [roles_query.sql](roles_query.sql)). Nothing grants Ledger access to new sign-ups.
 
-Although 07's header mentions future-signup auto-provisioning, this file does not define that trigger. Do not assume future Auth signups automatically get a public user record or appropriate Ledger access.
+If a project already ran the old 07, its rows are still there (09 made the helpers strict but did not remove rows). Run the read-only [15_review_ledger_access_after_07.sql](15_review_ledger_access_after_07.sql), then deactivate each Ledger row that should not exist using the template at the end of that file. It cannot be done automatically, because a row made by 07 looks the same as one an admin made.
 
-For a fresh project, complete the migrations before inviting ordinary users, then provision only approved users. If accounts already exist, review all resulting Ledger `app_access` rows and deactivate unintended access. Keep upstream signup triggers from granting privileged roles automatically. Review final function definitions from 09 when deciding each user's privileges; earlier file comments are not the final authority.
+Keep upstream signup triggers from granting privileged roles automatically. Review final function definitions from 09 when deciding each user's privileges; earlier file comments are not the final authority.
 
 ## 6. Migration 11 blockers and standalone Ledger deployment
 

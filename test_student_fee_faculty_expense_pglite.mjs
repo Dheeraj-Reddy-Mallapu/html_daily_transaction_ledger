@@ -86,6 +86,14 @@ async function main() {
     const p6 = await fs.readFile(path.join(__dirname, '06_fix_transactions_id_sequence_and_faculty_salary.sql'), 'utf-8');
     await db.exec(p6);
 
+    // A Diary teacher who already exists when 07 runs (shared LevelUp/Diary project).
+    // 07 must not give them a Ledger row.
+    const preTeacherId = '66666666-6666-6666-6666-666666666666';
+    await db.exec(`
+        INSERT INTO auth.users (id, email) VALUES ('${preTeacherId}', 'pre-teacher@dpss.edu');
+        INSERT INTO public.users (id, email, school_id, role) VALUES ('${preTeacherId}', 'pre-teacher@dpss.edu', '${school1}', 'teacher');
+        INSERT INTO public.app_access (user_id, school_id, app_name, app_role, is_active) VALUES ('${preTeacherId}', '${school1}', 'teacher', 'teacher', true);
+    `);
     const p7 = await fs.readFile(path.join(__dirname, '07_fix_ledger_faculty_multi_user_access.sql'), 'utf-8');
     await db.exec(p7);
 
@@ -98,6 +106,14 @@ async function main() {
     // Re-run 09 to confirm strict idempotency
     await db.exec(p9);
     console.log('[PASS] Migrations 02, 05, 06, 07, 08, 09 applied & idempotency verified.');
+
+    // 07 grants no Ledger access, even when re-run after 09.
+    await db.exec(p7);
+    const preLedger = await db.query(`SELECT 1 FROM public.app_access WHERE user_id = '${preTeacherId}' AND app_name = 'ledger';`);
+    assert(preLedger.rows.length === 0, '07 must not create a Ledger app_access row for an existing teacher');
+    const orTrue = await db.query(`SELECT proname FROM pg_proc WHERE proname IN ('has_ledger_access','is_ledger_accountant','is_ledger_reader','is_ledger_principal','is_ledger_admin') AND prosrc ~* 'or\\s+true';`);
+    assert(orTrue.rows.length === 0, 'No Ledger access helper may contain OR TRUE after re-running 07');
+    console.log('[PASS] 07 (also re-run after 09) gives an existing teacher no Ledger access.');
 
     // Provision test users AFTER migrations (so 07 backfill doesn't pollute Teacher/Inactive test fixtures)
     await db.exec(`
@@ -326,9 +342,11 @@ async function main() {
     );
 
     // Teacher cannot read or write any Ledger tables or execute payment RPCs
-    for (const tbl of ['students', 'fee_payments', 'student_fee_assignments', 'transactions', 'faculty', 'faculty_expense_payments']) {
-        const tRead = await runAs(teacherId, 'authenticated', `SELECT * FROM public.${tbl};`);
-        assert(tRead.rows.length === 0, `Teacher must receive 0 rows from ${tbl}, got ${tRead.rows.length}`);
+    for (const who of [teacherId, preTeacherId]) {
+        for (const tbl of ['students', 'fee_payments', 'student_fee_assignments', 'transactions', 'faculty', 'faculty_expense_payments']) {
+            const tRead = await runAs(who, 'authenticated', `SELECT * FROM public.${tbl};`);
+            assert(tRead.rows.length === 0, `Teacher ${who} must receive 0 rows from ${tbl}, got ${tRead.rows.length}`);
+        }
     }
     await assertThrowsAsync(
         () => runAs(teacherId, 'authenticated', `SELECT public.record_student_fee_payment('${aaravId}'::uuid, '2026-27', ${tuitionAssignId}, 2, 'June', '2026-11-25', 100, 'cash', 'REC-TCHR', NULL, NULL);`),
