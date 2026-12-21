@@ -5307,6 +5307,9 @@
             // Populate class/section dropdown filters
             populateStudentFilters();
 
+            // Class PINs, password resets and login history (student-access.js): Ledger admins only
+            document.getElementById('studentAccessOpen').hidden = !canManageStudentSections();
+
             // Open Modal
             document.getElementById('studentDirectoryModal').style.display = 'flex';
 

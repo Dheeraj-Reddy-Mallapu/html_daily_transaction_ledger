@@ -3988,6 +3988,7 @@
                 <button class="modal-close" onclick="hideStudentDirectoryModal()">✕</button>
                 <div class="modal-header">
                     <h3>👥 Student Directory</h3>
+                    <button type="button" class="btn btn-outline btn-sm" id="studentAccessOpen" hidden>🔑 Student sign-in</button>
                 </div>
 
                 <!-- Statistics at the top -->
@@ -4125,6 +4126,47 @@
             <button type="submit" class="btn btn-primary">Save enrollment</button>
             <button type="button" class="btn btn-outline" id="studentSectionsClose">Close</button>
         </form>
+    </dialog>
+
+    <dialog id="studentAccessDialog" class="modal-content" aria-labelledby="studentAccessTitle" style="width:min(900px,95vw); max-width:none; max-height:90vh; overflow:auto; margin:auto;">
+        <h3 id="studentAccessTitle">Student sign-in</h3>
+        <p id="studentAccessStatus" role="status" style="min-height:1.4em;"></p>
+
+        <h4 style="margin:8px 0;">Class PINs</h4>
+        <p class="text-muted text-sm">Students sign in with the class PIN, their admission number and phone. They also need it to set a password. Each section has one working PIN; a new one replaces the old.</p>
+        <form id="studentAccessPinForm">
+            <div class="form-row">
+                <label class="field">Class and section <select name="section" required></select></label>
+                <label class="field">Expires <input type="datetime-local" name="expires" required></label>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Create class PIN</button>
+        </form>
+        <p id="studentAccessNewPin" role="alert" hidden style="margin:12px 0; padding:12px; border:1px solid #d7dfe9; border-radius:10px;"></p>
+        <div class="bulk-table-wrap"><table class="bulk-table">
+            <thead><tr><th>Class and section</th><th>Created</th><th>Expires</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody id="studentAccessPins"></tbody>
+        </table></div>
+
+        <h4 style="margin:24px 0 8px;">Passwords</h4>
+        <p class="text-muted text-sm">A student marked "Must reset" is signed out and needs a class PIN to set a new password. Every student starts this way.</p>
+        <label class="field">Find a student <input type="search" id="studentAccessSearch" placeholder="Name, admission number, class or section"></label>
+        <button type="button" class="btn btn-outline btn-sm" id="studentAccessFlag">Make selected students reset</button>
+        <div class="bulk-table-wrap" style="max-height:300px; overflow:auto;"><table class="bulk-table">
+            <thead><tr><th><input type="checkbox" id="studentAccessAll" aria-label="Select all students shown"></th><th>Admission No</th><th>Student Name</th><th>Class</th><th>Password</th></tr></thead>
+            <tbody id="studentAccessStudents"></tbody>
+        </table></div>
+
+        <h4 style="margin:24px 0 8px;">Login history</h4>
+        <form id="studentAccessHistoryForm" class="flex-row gap-8">
+            <label class="field">Admission number <input name="admission" placeholder="All students"></label>
+            <button type="submit" class="btn btn-outline btn-sm">Show</button>
+        </form>
+        <div class="bulk-table-wrap" style="max-height:300px; overflow:auto;"><table class="bulk-table">
+            <thead><tr><th>Time</th><th>Admission No</th><th>Student Name</th><th>What</th><th>Method</th><th>Class</th></tr></thead>
+            <tbody id="studentAccessHistory"></tbody>
+        </table></div>
+        <button type="button" class="btn btn-outline btn-sm" id="studentAccessMore" hidden>Show older</button>
+        <div style="margin-top:16px;"><button type="button" class="btn btn-outline" id="studentAccessClose">Close</button></div>
     </dialog>
 
     <!-- Add Student Modal -->
@@ -4723,7 +4765,8 @@
     <!-- Application Scripts -->
     <script src="dataService.js?v=4.6"></script>
     <script src="faculty.js?v=3.6"></script>
-    <script src="app.js?v=4.13"></script>
+    <script src="app.js?v=4.14"></script>
+    <script src="student-access.js?v=1"></script>
     <script src="academic-import-ui.js?v=4.12"></script>
 
 </body>
