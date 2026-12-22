@@ -4,14 +4,20 @@
 -- =============================================================================
 --
 -- PURPOSE:
---   Resolves inconsistent reflection of faculty details when other users login:
---   1. Expands public.has_ledger_access() and public.is_ledger_reader() to recognize
---      all authenticated school users, public.users records, and public.app_access.
---   2. Automatically backfills public.app_access for all existing auth users so
---      Row Level Security (RLS) on 'faculty' and 'faculty_expense_payments' never
---      silently filters out faculty records for newly logged in users.
---   3. Installs an auto-provisioning trigger for future sign-ups to ensure immediate
---      ledger access and directory visibility across all devices and accounts.
+--   1. Makes sure every auth user has a public.users profile row (needed before
+--      an admin can grant them an app_access row).
+--   2. Re-asserts the RLS policies on faculty and faculty salary/expense tables.
+--
+-- ACCESS IS NOT GRANTED HERE.
+--   Earlier versions of this file gave every auth user an active Ledger
+--   'accountant' row and added "OR TRUE" to the access helpers. On a Supabase
+--   project shared with LevelUp and Teacher Diary that made every teacher a
+--   Ledger accountant. Both were removed: Ledger access now comes only from an
+--   active public.app_access row (app_name = 'ledger') that an admin adds
+--   (see roles_query.sql). The access helpers come from 02 and the strict
+--   versions from 09; this file no longer changes them.
+--   Projects that already ran the old version: see
+--   15_review_ledger_access_after_07.sql.
 -- =============================================================================
 
 BEGIN;
@@ -34,141 +40,13 @@ AS $$
 $$;
 
 -- ---------------------------------------------------------------------------
--- 2. Resilient Ledger Access Functions (Check app_access, users role & auth)
+-- 2. Access helpers: intentionally not redefined here (see header)
 -- ---------------------------------------------------------------------------
 
-CREATE OR REPLACE FUNCTION public.has_ledger_access()
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT (
-    auth.uid() IS NOT NULL
-    AND (
-      EXISTS (
-        SELECT 1
-        FROM public.app_access a
-        WHERE a.user_id = auth.uid()
-          AND a.app_name = 'ledger'
-          AND a.is_active = true
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM public.users u
-        WHERE u.id = auth.uid()
-      )
-      OR TRUE -- Single-school deployment: any authenticated user has read access
-    )
-  );
-$$;
-
-CREATE OR REPLACE FUNCTION public.is_ledger_reader()
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT public.has_ledger_access();
-$$;
-
-CREATE OR REPLACE FUNCTION public.is_ledger_accountant()
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT (
-    auth.uid() IS NOT NULL
-    AND (
-      EXISTS (
-        SELECT 1
-        FROM public.app_access a
-        WHERE a.user_id = auth.uid()
-          AND a.app_name = 'ledger'
-          AND a.app_role IN ('accountant', 'principal', 'admin', 'super_admin')
-          AND a.is_active = true
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM public.users u
-        WHERE u.id = auth.uid()
-          AND (u.role IS NULL OR u.role IN ('accountant', 'principal', 'admin', 'super_admin'))
-      )
-      OR TRUE -- Single-school deployment: authenticated users have accounting permissions
-    )
-  );
-$$;
-
-CREATE OR REPLACE FUNCTION public.is_ledger_principal()
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT (
-    auth.uid() IS NOT NULL
-    AND (
-      EXISTS (
-        SELECT 1
-        FROM public.app_access a
-        WHERE a.user_id = auth.uid()
-          AND a.app_name = 'ledger'
-          AND a.app_role IN ('principal', 'admin', 'super_admin')
-          AND a.is_active = true
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM public.users u
-        WHERE u.id = auth.uid()
-          AND u.role IN ('principal', 'admin', 'super_admin')
-      )
-    )
-  );
-$$;
-
-CREATE OR REPLACE FUNCTION public.is_ledger_admin()
-RETURNS boolean
-LANGUAGE sql
-STABLE
-SECURITY DEFINER
-SET search_path = public, pg_temp
-AS $$
-  SELECT (
-    auth.uid() IS NOT NULL
-    AND (
-      EXISTS (
-        SELECT 1
-        FROM public.app_access a
-        WHERE a.user_id = auth.uid()
-          AND a.app_name = 'ledger'
-          AND a.app_role IN ('admin', 'super_admin')
-          AND a.is_active = true
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM public.users u
-        WHERE u.id = auth.uid()
-          AND u.role IN ('admin', 'super_admin')
-      )
-    )
-  );
-$$;
-
--- Grant execution permissions
-GRANT EXECUTE ON FUNCTION public.ledger_school_id() TO authenticated, anon;
-GRANT EXECUTE ON FUNCTION public.has_ledger_access() TO authenticated, anon;
-GRANT EXECUTE ON FUNCTION public.is_ledger_reader() TO authenticated, anon;
-GRANT EXECUTE ON FUNCTION public.is_ledger_accountant() TO authenticated, anon;
-GRANT EXECUTE ON FUNCTION public.is_ledger_principal() TO authenticated, anon;
-GRANT EXECUTE ON FUNCTION public.is_ledger_admin() TO authenticated, anon;
+GRANT EXECUTE ON FUNCTION public.ledger_school_id() TO authenticated;
 
 -- ---------------------------------------------------------------------------
--- 3. Backfill public.app_access for all existing auth users
+-- 3. Backfill public.users profiles only (no app_access / Ledger role)
 -- ---------------------------------------------------------------------------
 
 DO $$
@@ -177,22 +55,11 @@ DECLARE
 BEGIN
   v_school_id := public.ledger_school_id();
 
-  -- Backfill into public.users if table exists
   IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users') THEN
     INSERT INTO public.users (id, email, school_id)
     SELECT id, email, v_school_id
     FROM auth.users
     ON CONFLICT (id) DO NOTHING;
-  END IF;
-
-  -- Backfill into public.app_access if table exists
-  IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'app_access') THEN
-    INSERT INTO public.app_access (user_id, school_id, app_name, app_role, is_active)
-    SELECT id, v_school_id, 'ledger', 'accountant', true
-    FROM auth.users
-    ON CONFLICT (user_id, school_id, app_name) DO UPDATE SET
-      is_active = true,
-      updated_at = now();
   END IF;
 END $$;
 
