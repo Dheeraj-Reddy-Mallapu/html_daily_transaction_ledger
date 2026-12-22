@@ -374,6 +374,73 @@ async function main() {
     );
     console.log('[PASS] Migration 10 verified: Diary reads students & faculty read-only while financial & write protections hold.');
 
+    // 8. Migration 16: app_access accepts app 'library' (roles librarian/admin) and nothing a Ledger helper counts.
+    // Start from the checks a shared school project has today (same lists as the TEST project).
+    await db.exec(`
+        ALTER TABLE public.app_access
+            ADD CONSTRAINT app_access_app_name_check CHECK (app_name = ANY (ARRAY['ledger','diary','teacher','teacher_diary'])),
+            ADD CONSTRAINT app_access_app_role_check CHECK (app_role = ANY (ARRAY['teacher','accountant','principal','admin','super_admin']));
+    `);
+    const librarianId = '66666666-6666-6666-6666-666666666666';
+    const libAdminId  = '77777777-7777-7777-7777-777777777777';
+    await db.exec(`
+        INSERT INTO auth.users (id, email) VALUES ('${librarianId}', 'librarian@test.local'), ('${libAdminId}', 'libadmin@test.local');
+        INSERT INTO public.users (id, email, school_id, role) VALUES
+            ('${librarianId}', 'librarian@test.local', '${school1}', 'teacher'),
+            ('${libAdminId}',  'libadmin@test.local',  '${school1}', 'teacher');
+    `);
+    await assertThrowsAsync(
+        () => db.query(`INSERT INTO public.app_access (user_id, school_id, app_name, app_role) VALUES ('${librarianId}', '${school1}', 'library', 'librarian')`),
+        'app_access_app_name_check',
+        'Before 16, a library row must be refused'
+    );
+    const before16 = (await db.query(`SELECT user_id, app_name, app_role, is_active FROM public.app_access ORDER BY 1, 2`)).rows;
+    const mig16Sql = await fs.readFile(path.join(__dirname, '16_app_access_library.sql'), 'utf8');
+    await db.exec(mig16Sql);
+    await db.exec(mig16Sql); // re-runnable
+    const after16 = (await db.query(`SELECT user_id, app_name, app_role, is_active FROM public.app_access ORDER BY 1, 2`)).rows;
+    assert(JSON.stringify(before16) === JSON.stringify(after16), '16 must not change any app_access row');
+    const checks16 = (await db.query(`SELECT conname FROM pg_constraint WHERE conrelid = 'public.app_access'::regclass AND contype = 'c' ORDER BY 1`)).rows.map(r => r.conname);
+    assert(JSON.stringify(checks16) === JSON.stringify(['app_access_app_name_check', 'app_access_app_role_check']), `16 must leave exactly the two checks, got ${checks16}`);
+
+    await db.exec(`
+        INSERT INTO public.app_access (user_id, school_id, app_name, app_role, is_active) VALUES
+            ('${librarianId}', '${school1}', 'library', 'librarian', true),
+            ('${libAdminId}',  '${school1}', 'library', 'admin',     true);
+    `);
+    await assertThrowsAsync(
+        () => db.query(`INSERT INTO public.app_access (user_id, school_id, app_name, app_role) VALUES ('${librarianId}', '${school1}', 'libary', 'librarian')`),
+        'app_access_app_name_check',
+        'An unknown app must still be refused'
+    );
+    await assertThrowsAsync(
+        () => db.query(`INSERT INTO public.app_access (user_id, school_id, app_name, app_role) VALUES ('${libAdminId}', '${school1}', 'diary', 'head_librarian')`),
+        'app_access_app_role_check',
+        'An unknown role must still be refused'
+    );
+    // Old values are still accepted.
+    await db.exec(`INSERT INTO public.app_access (user_id, school_id, app_name, app_role) VALUES ('${libAdminId}', '${school1}', 'teacher_diary', 'teacher')`);
+    await db.exec(`DELETE FROM public.app_access WHERE user_id = '${libAdminId}' AND app_name = 'teacher_diary'`);
+
+    for (const uid of [librarianId, libAdminId]) {
+        const h = (await runAs(uid, 'authenticated', `
+            SELECT public.has_ledger_access() AS ledger, public.is_ledger_accountant() AS accountant,
+                   public.is_ledger_principal() AS principal, public.is_ledger_admin() AS admin,
+                   public.is_ledger_reader() AS reader, public.has_diary_access() AS diary;
+        `)).rows[0];
+        assert(Object.values(h).every(v => v === false), `A library row must not count as Ledger or Diary access: ${JSON.stringify(h)}`);
+        const tx = await runAs(uid, 'authenticated', `SELECT * FROM public.transactions;`);
+        assert(tx.rows.length === 0, 'Library user must receive 0 transactions');
+        const st = await runAs(uid, 'authenticated', `SELECT * FROM public.students;`);
+        assert(st.rows.length === 0, 'Library user must receive 0 students');
+        await assertThrowsAsync(
+            () => runAs(uid, 'authenticated', `INSERT INTO public.students (admission_number, name) VALUES ('ADM-LIB', 'Lib');`),
+            'LEDGER_ACCESS_DENIED',
+            'Library user must NOT insert students'
+        );
+    }
+    console.log('[PASS] Migration 16 verified: library/librarian and library/admin rows insert, unknown app/role refused, re-runnable, no Ledger/Diary access.');
+
     console.log('\n======================================================================');
     console.log('ALL PGLITE DATABASE, RPC & SECURITY TESTS PASSED!');
     console.log('======================================================================');
