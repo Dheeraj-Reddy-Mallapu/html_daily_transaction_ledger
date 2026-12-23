@@ -46,7 +46,7 @@ Everything runs inside one transaction. An error rolls back the installation; if
 
 This is a **fresh-install script**, not an upgrade or reset tool. It refuses to proceed when core application tables already exist, including on a second successful run. It does not drop existing data or replace managed Auth objects.
 
-If you previously ran some migrations on an otherwise disposable project, create another empty project for this installer. Do not use `DROP SCHEMA public CASCADE` to force it through.
+If you previously ran migrations on an unused project and its conflicting Ledger tables may be replaced, follow [LEDGER_UNUSED_PROJECT_RESET.md](LEDGER_UNUSED_PROJECT_RESET.md) and run the combined [REINSTALL_LEDGER_DISPOSABLE.sql](REINSTALL_LEDGER_DISPOSABLE.sql) instead. It archives the known conflicting objects and installs Ledger in one transaction, retaining Auth accounts and unrelated tables. Use a genuinely empty project if replacement is not authorized. Do not use `DROP SCHEMA public CASCADE` to bypass the guard.
 
 Optional: rename the sole school through SQL Editor:
 
@@ -138,7 +138,7 @@ Do not use **Continue Offline** to test cloud posting. It creates a local demo i
 
 | Symptom | Check |
 | --- | --- |
-| Installer says core tables already exist | Use a genuinely fresh project; do not run the installer over a partial/shared installation |
+| Installer says core tables already exist | Use a fresh project, or the documented [unused-project reset](LEDGER_UNUSED_PROJECT_RESET.md) when replacing its Ledger data is authorized |
 | Missing `schools`, `users` or `app_access` | Confirm you ran this new standalone installer, not just historical `migrations.sql` |
 | PIN lookup fails | PIN record, service availability/CORS, HTTPS project origin, public key format |
 | App connects to the wrong project | Change School and reconnect; use a clean profile if old application caches exist |

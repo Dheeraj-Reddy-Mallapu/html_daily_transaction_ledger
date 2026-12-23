@@ -17,7 +17,7 @@ A browser-based school accounting app for daily income and expenses, student fee
 
 ## Fresh Supabase project: Ledger only
 
-Follow [INTERN_STANDALONE_LEDGER_SETUP.md](INTERN_STANDALONE_LEDGER_SETUP.md). Run the bundled [INSTALL_LEDGER_STANDALONE.sql](INSTALL_LEDGER_STANDALONE.sql), create and provision your Auth user, register your project in the existing PIN service, and run the app. This path needs no Teacher Diary repository or production shared-schema bootstrap.
+Follow [INTERN_STANDALONE_LEDGER_SETUP.md](INTERN_STANDALONE_LEDGER_SETUP.md). Run the bundled [INSTALL_LEDGER_STANDALONE.sql](INSTALL_LEDGER_STANDALONE.sql), create and provision your Auth user, register your project in the existing PIN service, and run the app. This path needs no Teacher Diary repository or production shared-schema bootstrap. If an unused project already contains conflicting Ledger tables, use the [unused-project reset guide](LEDGER_UNUSED_PROJECT_RESET.md).
 
 ## Run locally
 

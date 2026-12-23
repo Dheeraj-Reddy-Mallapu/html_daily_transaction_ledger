@@ -6,7 +6,7 @@
     "test:strict": "node tests/run-strict.cjs",
     "test:academic-import": "node --test tests/academic-import*.test.cjs",
     "build:standalone": "node scripts/build_standalone_installer.cjs",
-    "test:standalone": "node --test tests/standalone-install.test.cjs tests/school-connection.test.cjs"
+    "test:standalone": "node --test tests/standalone-install.test.cjs tests/standalone-reset.test.cjs tests/school-connection.test.cjs"
   },
   "engines": {
     "node": ">=20"

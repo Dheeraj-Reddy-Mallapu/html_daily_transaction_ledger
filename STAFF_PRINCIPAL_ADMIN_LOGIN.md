@@ -25,7 +25,7 @@ The school connection PIN selects the Supabase project. It does not identify the
 
 ## Setup for a fresh Ledger-only project
 
-First complete [INTERN_STANDALONE_LEDGER_SETUP.md](INTERN_STANDALONE_LEDGER_SETUP.md). The standalone installer creates the required application tables and policies. Run it only on a fresh dedicated project, not once per staff member.
+First complete [INTERN_STANDALONE_LEDGER_SETUP.md](INTERN_STANDALONE_LEDGER_SETUP.md). The standalone installer creates the required application tables and policies. Run it only on a fresh dedicated project, not once per staff member. If setup is blocked by existing tables in a project no app uses and replacement is authorized, complete the [unused-project reset](LEDGER_UNUSED_PROJECT_RESET.md) before provisioning.
 
 An authorized project administrator then provisions each person:
 
