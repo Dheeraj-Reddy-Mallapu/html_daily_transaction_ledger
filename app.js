@@ -5448,11 +5448,77 @@
             }
         };
 
-        window.renderStudentDirectory = function() {
+        function getStudentDirectoryResults() {
             const searchVal = document.getElementById('studentSearchInput').value.trim().toLowerCase();
             const classVal = document.getElementById('studentFilterClass').value;
             const sectionVal = document.getElementById('studentFilterSection').value;
 
+            // Filter students
+            const filtered = students.filter(s => {
+                if (classVal && s.class !== classVal) return false;
+                if (sectionVal && s.section !== sectionVal) return false;
+
+                if (searchVal) {
+                    const name = (s.name || '').toLowerCase();
+                    const adm = (s.admissionNumber || '').toLowerCase();
+                    const roll = (s.rollNumber || '').toLowerCase();
+                    if (!name.includes(searchVal) && !adm.includes(searchVal) && !roll.includes(searchVal)) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+
+            // Sort students
+            filtered.sort((a, b) => {
+                let valA = a[studentSortBy] || '';
+                let valB = b[studentSortBy] || '';
+
+                if (studentSortBy === 'admissionNumber' || studentSortBy === 'rollNumber') {
+                    const numA = parseInt(valA, 10);
+                    const numB = parseInt(valB, 10);
+                    if (!isNaN(numA) && !isNaN(numB)) {
+                        return studentSortOrder === 'asc' ? numA - numB : numB - numA;
+                    }
+                }
+
+                // Default string alphanumeric sort
+                const comparison = valA.localeCompare(valB, undefined, { numeric: true, sensitivity: 'base' });
+                return studentSortOrder === 'asc' ? comparison : -comparison;
+            });
+
+            return filtered;
+        }
+
+        window.exportStudentDirectoryCSV = function() {
+            const results = getStudentDirectoryResults();
+            if (!results.length) {
+                showToast('No matching students to export.', 'info');
+                return;
+            }
+            if (!window.Papa) {
+                showToast('CSV export is unavailable. Reload the page and try again.', 'error');
+                return;
+            }
+
+            const fields = ['admission_no', 'student_name', 'roll_number', 'class', 'section', 'father_name', 'phone', 'status'];
+            const data = results.map(student => [
+                student.admissionNumber,
+                student.name,
+                student.rollNumber,
+                student.class,
+                student.section,
+                student.fatherName,
+                student.phone,
+                student.status || 'active'
+            ].map(value => String(value ?? '')));
+            // Guard against spreadsheet formulas while preserving international phone numbers.
+            const escapeFormulae = /^(?:[\t\r\n]|\s*[=@-]|\s*\+(?![0-9]+$))/;
+            const csv = Papa.unparse({ fields, data }, { escapeFormulae });
+            downloadFile('\uFEFF' + csv, 'student_directory.csv', 'text/csv');
+        };
+
+        window.renderStudentDirectory = function() {
             const totalCount = students.length;
 
             // Compute unique classes & unique class-section combinations for stats
@@ -5507,39 +5573,7 @@
                 if (emptyEl) emptyEl.style.display = 'none';
             }
 
-            // Filter students
-            let filtered = students.filter(s => {
-                if (classVal && s.class !== classVal) return false;
-                if (sectionVal && s.section !== sectionVal) return false;
-
-                if (searchVal) {
-                    const name = (s.name || '').toLowerCase();
-                    const adm = (s.admissionNumber || '').toLowerCase();
-                    const roll = (s.rollNumber || '').toLowerCase();
-                    if (!name.includes(searchVal) && !adm.includes(searchVal) && !roll.includes(searchVal)) {
-                        return false;
-                    }
-                }
-                return true;
-            });
-
-            // Sort students
-            filtered.sort((a, b) => {
-                let valA = a[studentSortBy] || '';
-                let valB = b[studentSortBy] || '';
-
-                if (studentSortBy === 'admissionNumber' || studentSortBy === 'rollNumber') {
-                    const numA = parseInt(valA, 10);
-                    const numB = parseInt(valB, 10);
-                    if (!isNaN(numA) && !isNaN(numB)) {
-                        return studentSortOrder === 'asc' ? numA - numB : numB - numA;
-                    }
-                }
-
-                // Default string alphanumeric sort
-                const comparison = valA.localeCompare(valB, undefined, { numeric: true, sensitivity: 'base' });
-                return studentSortOrder === 'asc' ? comparison : -comparison;
-            });
+            const filtered = getStudentDirectoryResults();
 
             // Update Sort UI indicators in table headers
             ['admissionNumber', 'name', 'class', 'section'].forEach(col => {
@@ -5712,7 +5746,7 @@
                         return;
                     }
 
-                    const standardKeys = ['admission_no', 'admission no', 'admission number', 'admissionno', 'adm no', 'adm_no', 'adm', 'student_name', 'student name', 'name', 'class', 'section', 'father_name', 'father name', 'father', 'phone', 'phone number', 'phone_number', 'contact', 'roll_number', 'roll number', 'roll_no', 'roll no', 'roll'];
+                    const standardKeys = ['admission_no', 'admission no', 'admission number', 'admissionno', 'adm no', 'adm_no', 'adm', 'student_name', 'student name', 'name', 'class', 'section', 'father_name', 'father name', 'father', 'phone', 'phone number', 'phone_number', 'contact', 'roll_number', 'roll number', 'roll_no', 'roll no', 'roll', 'status'];
                     const headers = Object.keys(rows[0]);
                     const feeColumns = [];
 
